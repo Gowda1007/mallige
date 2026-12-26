@@ -98,7 +98,12 @@ impl ServerState {
             .trim()
             .parse()
             .map_err(|_| format!("Invalid IPv4 address: {ip}"))?;
-        if parsed.is_loopback() || parsed.is_unspecified() {
+        if parsed.is_loopback()
+            || parsed.is_unspecified()
+            || parsed.is_link_local()
+            || parsed.is_multicast()
+            || parsed.is_broadcast()
+        {
             return Err(format!("LAN address is not reachable: {parsed}"));
         }
         let mut guard = self
@@ -829,6 +834,10 @@ mod tests {
     fn set_lan_ip_validates_and_updates_connection_url() {
         let state = test_state();
         assert!(state.set_lan_ip("127.0.0.1").is_err());
+        assert!(state.set_lan_ip("0.0.0.0").is_err());
+        assert!(state.set_lan_ip("169.254.1.1").is_err());
+        assert!(state.set_lan_ip("224.0.0.1").is_err());
+        assert!(state.set_lan_ip("255.255.255.255").is_err());
         assert!(state.set_lan_ip("not-an-ip").is_err());
         assert!(state.set_lan_ip("10.0.0.42").is_ok());
         let info = state.info().unwrap();

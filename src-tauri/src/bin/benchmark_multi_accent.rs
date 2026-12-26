@@ -1,4 +1,4 @@
-use mathadu_mallige_lib::asr::{AsrAssets, AsrMode, AsrRuntime};
+use mallige_lib::asr::{AsrAssets, AsrMode, AsrRuntime};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -218,7 +218,10 @@ fn read_wav_16khz(path: &Path) -> Result<Vec<f32>, String> {
         format.ok_or_else(|| format!("WAV format chunk is missing in {}", path.display()))?;
     let audio_data =
         data.ok_or_else(|| format!("WAV data chunk is missing in {}", path.display()))?;
-    if channels == 0 || block_align == 0 || !(block_align as usize).is_multiple_of(channels as usize) {
+    if channels == 0
+        || block_align == 0
+        || !(block_align as usize).is_multiple_of(channels as usize)
+    {
         return Err(format!("Invalid WAV channel layout in {}", path.display()));
     }
     let bytes_per_sample = block_align as usize / channels as usize;

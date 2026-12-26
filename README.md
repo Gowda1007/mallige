@@ -1,57 +1,70 @@
-# Mallige · ಮಾತಾಡು ಮಲ್ಲಿಗೆ
+# Mallige · ಮಲ್ಲಿಗೆ
 
-> **Speak Freely in Kannada.** · **ಸ್ವಚ್ಛಂದವಾಗಿ ಕನ್ನಡದಲ್ಲಿ ಮಾತನಾಡಿ.**
+**Speak freely in Kannada. Type anywhere.**
 
-Mallige is an offline cross-OS Kannada voice & typing bridge built with Tauri 2 (Windows 10/11, macOS, and Linux). The Rust workspace keeps the deterministic Kannada codec (`Unicode ↔ Nudi / Legacy`) independent from the desktop shell.
+Mallige is a free, open-source, offline Kannada voice dictation and typing bridge for **Windows, macOS, and Linux** built with Tauri 2 and Rust. Press a shortcut, speak naturally in your accent, and drop clean Unicode Kannada (or Legacy Nudi ASCII for DTP apps) straight into whatever window you are using.
 
-> **Development status:** `v0.2.0`. Windows `.msi` and NSIS `.exe` installers bundle the Stage-2 `kannada-asr-int8` ONNX model (`src-tauri/src/asr.rs`), 32-district lexicon/AI SQLite DBs, and Next.js cross-network phone relay (`phone-qr-web/`) with optional Render ASR (`ml/render_asr/`). Cross-OS CI & `v*` tag releases run in `.github/workflows/{ci,release}.yml`.
+> **Current release:** `v0.3.0` (`IndicConformer-600M CTC INT8` + `5-gram ARPA` offline engine).
 
-## Benchmark Results (Unprompted, 827 Held-Out Clips Across 32 Districts)
+---
 
-From [ml/kaggle_output/multi_accent_unprompted.json](./ml/kaggle_output/multi_accent_unprompted.json):
+## Start Here
 
-| Model | WER | CER |
-|---|---|---|
-| Baseline `vasista22/whisper-kannada-small` | `0.7450` | `0.5425` |
-| Stage-1 `kannada-asr-int8` (`unprompted`) | `0.6725` (`-9.73%`) | `0.4573` (`-15.70%`) |
-| **Stage-2 `kannada-asr-int8` (`v0.2.0`, 173h v2 corpus)** | **`0.6664`** (`-10.55%`) | **`0.2936`** (`-45.89%`) |
+1. **Install:** Download the latest Windows `.msi` / `.exe` installer (or Linux/macOS bundle) from [Releases](https://github.com/Gowda1007/mallige/releases).
+2. **Launch:** Mallige starts quietly in your system tray with a compact floating pill.
+3. **Dictate:** Use your PC microphone or scan the QR code from your phone (`phone-qr-web/`) to stream speech straight to your cursor.
+4. **DTP / Legacy Support:** Switch between Unicode Kannada and Legacy **Nudi / Baraha** output for CorelDRAW, PageMaker, and Word.
 
-On `10` unseen external OpenSLR-79 clips (`standard_read`, `max_tokens=96` pilot), `unprompted` measured `WER 0.5085 / CER 0.2564` (long-sentence cutoff fixed to `256` tokens in `asr.rs` and `ml/asr_test_server.py`).
+---
 
-## Key Features
+## What Is Included
 
-- **Minimal Frameless UI & Floating Pill:** Custom glassmorphic Minimize, Hide-to-Tray, and Close controls, speak-to-test (`"ಮಾತಾಡಿ ✓"`) auto-collapse into an always-on-top Floating Pill, and 3 logo-anchored animations (**Bloom**, **Waves**, **Halo**).
-- **Karnataka Flower Themes & Flower Rain:** 5 distinct flower palettes (**Mallige**, **Sampige**, **Sevantige**, **Kanakaambara**, **Neelambari**) plus **Seasonal** auto-match, Light/Dark/System themes, dynamic theme-tinted tray/window badges with constant white Mallige petals, and a click-through **Flower Rain** screen overlay during speech/typing.
-- **Strict Bilingual UI (English & ಕನ್ನಡ):** Defaults to system language, auto-installs **Noto Sans Kannada** if missing when Kannada is chosen, and enforces 100% EN/KN key coverage + Kannada script validation via `scripts/check-i18n.mjs` at build time.
-- **Phone QR Bridge & PC Mic:** Embedded LAN HTTP/WebSocket composer (`mobile.html`) with live streaming, plus PC Mic support with automatic WebView2 denial recovery (`clear_denied_webview_mic_pref`) and non-blocking OS Mic Settings launch.
-- **All Nudi Versions, Word/DTP Guard & Hand Typing:** Supports Unicode Kannada, Nudi 01e/4.x, Nudi 5.0/6.0, Baraha, and 15 Sanchaya pivot fonts; detects active Word/DTP apps (`app_context.rs`) for automatic safe Paste Mode; includes **Phonetic (Kanglish)**, **KaGaPa**, and **InScript** hand-typing layouts (`typing_engine.rs`), a **Nudi ↔ Unicode** converter with speech playback, and background OTA release checks.
+| Component | What It Does |
+| :--- | :--- |
+| **Offline Kannada ASR** | Local INT8 ONNX speech recognition + `5-gram ARPA` language model — no account, no subscription, works offline. |
+| **Multi-Accent Focus** | Tuned across Karnataka's regional varieties (Kittur, Kalyana, Old Mysuru, Malnad, Karavali, Bengaluru/Kanglish). |
+| **Legacy Nudi & Baraha Codec** | Standalone Rust crate (`crates/kannada_codec/`) converting deterministically between Unicode Kannada and Nudi 01e/4.x/5.0/6.0 & Baraha. |
+| **Word / DTP Guard** | Detects active DTP/office windows (`app_context.rs`) and switches cleanly to safe paste injection. |
+| **Hand Typing Layouts** | Built-in Phonetic (Kanglish), KaGaPa, and InScript layouts (`typing_engine.rs`). |
+| **Phone QR Mic Relay** | Optional Next.js companion (`phone-qr-web/`) for using your phone as a wireless mic over LAN or internet. |
+| **Bilingual UI (EN / ಕನ್ನಡ)** | Full English and Kannada interface verified at build time (`scripts/check-i18n.mjs`). |
 
-## Workspace
+---
 
-- `src/` — React + TypeScript desktop UI, strict EN/KN i18n (`src/i18n.ts`), flower themes (`src/style.css`), and click-through `PetalsOverlay`.
-- `scripts/check-i18n.mjs` — Build gate verifying every English key has a valid Kannada-script translation.
-- `src-tauri/` — Tauri 2 desktop shell, offline INT8 ONNX ASR (`asr.rs`), LAN bridge (`server.rs`), injector (`injector.rs`), font manager (`fonts.rs`), app/keyboard context (`app_context.rs`), typing engine (`typing_engine.rs`), and speech traits (`speech.rs`).
+## Workspace Layout
+
+- `src/` — Desktop UI (React 19 + TypeScript + Vite) and EN/KN translations (`src/i18n.ts`).
+- `src-tauri/` — Tauri 2 shell, offline ONNX ASR (`asr.rs`, `indic_ctc.rs`), text injection (`injector.rs`), LAN bridge (`server.rs`), and typing engine.
 - `crates/kannada_codec/` — Standalone deterministic Unicode ↔ Nudi/Legacy & Kanglish converter.
-- `phone-qr-web/` — Optional Next.js + Upstash Redis cross-network phone microphone relay for Vercel.
-- `ml/` — Data alignment, 32-district lexicon/grammar suite, Kaggle LoRA trainer, Render ASR (`ml/render_asr/`), and v2 corpus pipeline (`ml/V2_PIPELINE.md`).
+- `phone-qr-web/` — Optional Next.js wireless microphone relay.
+- `docs/` — Engineering architecture, pipeline design, and tradeoffs ([ARCHITECTURE_AND_PIPELINE.md](./docs/ARCHITECTURE_AND_PIPELINE.md)).
+- `ml/` — Training, alignment, and benchmark evaluation scripts.
 
-> **Clean-clone build note:** `ml/data/` (SQLite lexicon/suite DBs) and `ml/kaggle_output/export/kannada-asr-int8/` (ONNX weights) are gitignored. Place those assets locally before running `npm run tauri build` (since `tauri.conf.json` bundles them as resources).
+> **Note for local builds:** Large model weights and local data directories are gitignored; place your local ONNX bundle under `ml/kaggle_output/export/kannada-asr-int8/` before packaging installers with `npm run tauri build`.
 
-## Development & Build
+---
+
+## Development & Tests
 
 ```powershell
 npm install
-npm run build        # runs scripts/check-i18n.mjs, tsc, and vite build
+npm run build        # runs i18n check, tsc, and Vite build
 cargo test --workspace
-npm run tauri build  # packages .exe, .msi, and NSIS setup
 ```
 
-For Windows 32-bit targets, build natively with `--target i686-pc-windows-msvc` (with `rustup target add i686-pc-windows-msvc`).
+To package desktop installers:
+
+```powershell
+npm run tauri build
+```
+
+---
 
 ## Contributing & Security
 
-Contributions and bug reports are welcome. Read [CONTRIBUTING.md](./CONTRIBUTING.md), [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md), and [SECURITY.md](./SECURITY.md) before participating. Never include dictated text, pairing tokens, or private IP addresses in issues or logs.
+Pull requests and bug reports are welcome — see [CONTRIBUTING.md](./CONTRIBUTING.md), [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md), and [SECURITY.md](./SECURITY.md). All commits require a `Signed-off-by` trailer (`git commit -s`). Never include personal audio, dictated text, tokens, or private IP addresses in issues or logs.
 
 ## License
 
-Mallige and its Rust workspace crates are licensed under **GPL-3.0-or-later**. See [LICENSE](./LICENSE) and [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).
+- **Application & Libraries:** Licensed under **GPL-3.0-or-later**. See [LICENSE](./LICENSE) and [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).
+- **Speech Models (Open Weights):** Shipped ONNX model bundles are distributed separately on HuggingFace under permissive open-weight licenses (**MIT** / **Apache-2.0**).

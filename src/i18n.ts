@@ -154,7 +154,7 @@ export interface UiStrings {
 
 export const UI_COPY: Record<ResolvedUiLang, UiStrings> = {
   en: {
-    appName: "ಮಾತಾಡು ಮಲ್ಲಿಗೆ",
+    appName: "Mallige",
     tagline: "Speak Freely in Kannada.",
     floatingPill: "Floating Pill",
     hideToTray: "Hide to Tray",
@@ -286,7 +286,7 @@ export const UI_COPY: Record<ResolvedUiLang, UiStrings> = {
     autoUpdateOff: "Auto Off",
     checkNow: "Check Now",
     checkingUpdates: "Checking...",
-    aboutVersionTitle: "Mallige v0.1.0",
+    aboutVersionTitle: "Mallige v0.3.0",
     aboutVersionSub: "Offline Kannada voice & Nudi bridge · GPL-3.0.",
     githubBtn: "GitHub",
     helpIssuesBtn: "Issues",
@@ -298,7 +298,7 @@ export const UI_COPY: Record<ResolvedUiLang, UiStrings> = {
     installingKannadaFont: "Installing Noto Sans Kannada font for crisp Kannada UI...",
   },
   kn: {
-    appName: "ಮಾತಾಡು ಮಲ್ಲಿಗೆ",
+    appName: "ಮಲ್ಲಿಗೆ",
     tagline: "ಸ್ವಚ್ಛಂದವಾಗಿ ಕನ್ನಡದಲ್ಲಿ ಮಾತನಾಡಿ.",
     floatingPill: "ತೇಲುವ ಗುಳಿಗೆ",
     hideToTray: "ಟ್ರೇಗೆ ಮರೆಮಾಡಿ",
@@ -430,7 +430,7 @@ export const UI_COPY: Record<ResolvedUiLang, UiStrings> = {
     autoUpdateOff: "ಸ್ವಯಂ ಆಫ್",
     checkNow: "ಈಗ ಪರಿಶೀಲಿಸಿ",
     checkingUpdates: "ಪರಿಶೀಲಿಸಲಾಗುತ್ತಿದೆ...",
-    aboutVersionTitle: "ಮಾತಾಡು ಮಲ್ಲಿಗೆ v0.1.0",
+    aboutVersionTitle: "ಮಲ್ಲಿಗೆ v0.3.0",
     aboutVersionSub: "ಆಫ್‌ಲೈನ್ ಕನ್ನಡ ಧ್ವನಿ ಸೇತುವೆ · GPL-3.0.",
     githubBtn: "ಗಿಟ್‌ಹಬ್",
     helpIssuesBtn: "ದೂರುಗಳು",

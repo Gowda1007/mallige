@@ -44,7 +44,15 @@ export default function PhoneCompanion() {
   const [recording, setRecording] = useState(false);
   const [transcript, setTranscript] = useState("");
   const [localMode, setLocalMode] = useState(false);
+  const [standaloneMode, setStandaloneMode] = useState(false);
+  const [webMode, setWebMode] = useState<"casual" | "formal" | "kanglish">("casual");
+  const [copiedTranscript, setCopiedTranscript] = useState(false);
   const [renderAsrReady, setRenderAsrReady] = useState(false);
+  const [contributeOpen, setContributeOpen] = useState(false);
+  const [consentRights, setConsentRights] = useState(false);
+  const [consentLicense, setConsentLicense] = useState(false);
+  const [dialectTag, setDialectTag] = useState("");
+  const [contributeStatus, setContributeStatus] = useState("");
   const socketRef = useRef<WebSocket | null>(null);
   const lastSentRef = useRef("");
   const mediaStreamRef = useRef<MediaStream | null>(null);
@@ -153,8 +161,11 @@ export default function PhoneCompanion() {
       socket.addEventListener("error", () => { setLinkState("error"); setLinkLabel("Link unavailable"); setStatus("Check that your phone and PC are on the same Wi-Fi."); });
       return;
     }
-    setLinkState("error"); setLinkLabel("Scan the PC QR"); setRoute("Not paired");
-    setStatus("Open this page by scanning the QR code shown in Mallige.");
+    setStandaloneMode(true);
+    setLinkState("connected");
+    setLinkLabel("Web Transcriber");
+    setRoute("Standalone");
+    setStatus("Speak or upload audio/video to transcribe into Kannada. Pair via QR for PC typing.");
   }, []);
 
   useEffect(() => {
@@ -242,33 +253,38 @@ export default function PhoneCompanion() {
     await audioContextRef.current?.close().catch(() => {}); audioContextRef.current = null;
     if (!sendEnd) return;
 
-    if (!localMode && renderAsrReady) {
+    if (standaloneMode || (!localMode && renderAsrReady)) {
       const chunks = recordedChunksRef.current;
       recordedChunksRef.current = [];
       if (chunks.length === 0) {
         setStatus("No speech was captured.");
         return;
       }
-      setStatus("Transcribing on Render…");
+      setStatus("Transcribing…");
       try {
         const wav = encodeWav16k(chunks);
-        const res = await fetch("/api/transcribe?mode=casual", {
+        const res = await fetch(`/api/transcribe?mode=${webMode}`, {
           method: "POST",
           headers: { "Content-Type": "audio/wav" },
           body: wav,
         });
         const payload = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(payload.error || "Render ASR failed.");
+        if (!res.ok) throw new Error(payload.error || "Transcription service unavailable.");
         const spoken = typeof payload.text === "string" ? payload.text.trim() : "";
         if (!spoken) {
           setStatus("No speech was detected.");
           return;
         }
         setTranscript(spoken);
-        const sent = sendControl({ type: "text_edit", start: 0, deleteCount: 0, insert: `${spoken} ` });
-        setStatus(sent ? "Typed on your PC." : "PC relay disconnected — transcribed on phone only.");
+        setText((prev) => (prev ? `${prev} ${spoken}` : spoken));
+        if (standaloneMode) {
+          setStatus("Transcribed.");
+        } else {
+          const sent = sendControl({ type: "text_edit", start: 0, deleteCount: 0, insert: `${spoken} ` });
+          setStatus(sent ? "Typed on your PC." : "PC relay disconnected — transcribed on phone only.");
+        }
       } catch (err) {
-        setStatus(err instanceof Error ? err.message : "Render ASR failed.");
+        setStatus(err instanceof Error ? err.message : "Transcription service unavailable.");
       }
       return;
     }
@@ -294,17 +310,80 @@ export default function PhoneCompanion() {
       recordedChunksRef.current = [];
       processor.onaudioprocess = (event) => { if (recordingRef.current) sendAudio(resamplePcm(event.inputBuffer.getChannelData(0), context.sampleRate)); };
       source.connect(processor); processor.connect(gain); gain.connect(context.destination);
-      if (localMode || !renderAsrReady) {
+      if (!standaloneMode && (localMode || !renderAsrReady)) {
         const started = localMode
           ? (socketRef.current?.readyState === WebSocket.OPEN && (socketRef.current.send(JSON.stringify({ type: "audio_start", mode: "casual" })), true))
           : sendControl({ type: "audio_start", mode: "casual", sampleRate: 16000 });
         if (!started) throw new Error("The PC link closed before recording started.");
       }
-      recordingRef.current = true; setRecording(true); setTranscript(""); setStatus(!localMode && renderAsrReady ? "Listening… (Render ASR)" : "Listening…");
+      recordingRef.current = true; setRecording(true); setTranscript(""); setStatus(standaloneMode || (!localMode && renderAsrReady) ? "Listening… (Web ASR)" : "Listening…");
       timeoutRef.current = window.setTimeout(() => void stopRecording(true), 30_000);
     } catch (error) {
       await stopRecording(false);
       setStatus(error instanceof Error ? error.message : "Microphone access failed. Check phone permissions.");
+    }
+  }
+
+  async function handleMediaUpload(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (file.size > 50 * 1024 * 1024) {
+      setStatus("File must be 50 MB or smaller.");
+      return;
+    }
+    setStatus(`Preparing ${file.name}…`);
+    try {
+      const arrayBuf = await file.arrayBuffer();
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) {
+        throw new Error("Browser audio decoding is unavailable.");
+      }
+      const ctx = new AudioCtx();
+      let decoded: AudioBuffer;
+      try {
+        decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
+      } finally {
+        await ctx.close().catch(() => {});
+      }
+      const channelCount = decoded.numberOfChannels;
+      const mono = new Float32Array(decoded.length);
+      for (let ch = 0; ch < channelCount; ch += 1) {
+        const data = decoded.getChannelData(ch);
+        for (let i = 0; i < decoded.length; i += 1) {
+          mono[i] += data[i] / channelCount;
+        }
+      }
+      const resampled = new Int16Array(Math.floor((mono.length * 16000) / decoded.sampleRate));
+      const ratio = decoded.sampleRate / 16000;
+      for (let i = 0; i < resampled.length; i += 1) {
+        const idx = Math.min(mono.length - 1, Math.floor(i * ratio));
+        const sample = Math.max(-1, Math.min(1, mono[idx]));
+        resampled[i] = sample < 0 ? sample * 32768 : sample * 32767;
+      }
+      const wav = encodeWav16k([resampled]);
+      if (wav.size > 3 * 1024 * 1024) {
+        setStatus("Decoded clip exceeds 90s (3 MB) web transcription limit.");
+        return;
+      }
+      setStatus(`Transcribing ${file.name}…`);
+      const res = await fetch(`/api/transcribe?mode=${webMode}`, {
+        method: "POST",
+        headers: { "Content-Type": "audio/wav" },
+        body: wav,
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(payload.error || "Transcription service unavailable.");
+      const spoken = typeof payload.text === "string" ? payload.text.trim() : "";
+      if (!spoken) {
+        setStatus("No speech was detected in that file.");
+        return;
+      }
+      setTranscript(spoken);
+      setText((prev) => (prev ? `${prev} ${spoken}` : spoken));
+      setStatus("Transcribed.");
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : "Could not decode or transcribe that media file.");
     }
   }
 
@@ -315,13 +394,13 @@ export default function PhoneCompanion() {
       <header className="topbar">
         <a className="brand" href="/" aria-label="Mallige phone companion">
           <span className="brand-mark" aria-hidden="true">ಮ</span>
-          <span><strong>ಮಾತಾಡು ಮಲ್ಲಿಗೆ</strong><small>{route}</small></span>
+          <span><strong>ಮಲ್ಲಿಗೆ</strong><small>{route}</small></span>
         </a>
         <div className={`connection connection-${linkState}`} role="status" aria-live="polite"><i />{linkLabel}</div>
       </header>
 
       <section className="hero">
-        <p className="kicker">{!localMode && renderAsrReady ? "Online · Render ASR → PC" : "Phone Mic → PC"}</p>
+        <p className="kicker">{standaloneMode ? "Web · Kannada Voice & Media" : !localMode && renderAsrReady ? "Online · Render ASR → PC" : "Phone Mic → PC"}</p>
         <h1>ಮಾತನಾಡಿ.</h1>
         <div className={`voice-orb ${recording ? "is-recording" : ""}`}>
           <div className="orb-rings" aria-hidden="true"><span /><span /></div>
@@ -330,7 +409,63 @@ export default function PhoneCompanion() {
           </button>
         </div>
         <p className="status-copy" data-error={linkState === "error"}>{recording ? `Listening · ${formatDuration(audioSeconds)}` : status}</p>
-        {transcript && <p className="transcript" aria-live="polite">{transcript}</p>}
+        {standaloneMode && (
+          <div className="mode-row">
+            {(["casual", "formal", "kanglish"] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                className={`mode-pill ${webMode === m ? "is-active" : ""}`}
+                onClick={() => setWebMode(m)}
+              >
+                {m === "casual" ? "Casual" : m === "formal" ? "Formal" : "Kanglish"}
+              </button>
+            ))}
+            <label className="upload-pill">
+              Upload audio or video
+              <input type="file" accept="audio/*,video/*" onChange={(e) => void handleMediaUpload(e)} hidden />
+            </label>
+          </div>
+        )}
+        {transcript && (
+          <div className="transcript-actions">
+            <p className="transcript" aria-live="polite">{transcript}</p>
+            <button
+              type="button"
+              className="copy-btn"
+              onClick={() => {
+                void navigator.clipboard?.writeText(transcript).then(() => {
+                  setCopiedTranscript(true);
+                  window.setTimeout(() => setCopiedTranscript(false), 1500);
+                });
+              }}
+            >
+              {copiedTranscript ? "Copied" : "Copy transcript"}
+            </button>
+          </div>
+        )}
+        {standaloneMode && transcript && (
+          <div className="contrib-box">
+            <button type="button" className="contrib-toggle" onClick={() => setContributeOpen((v) => !v)}>
+              {contributeOpen ? "Hide contribution options" : "Contribute this clip (optional, CC-BY-4.0)"}
+            </button>
+            {contributeOpen && (
+              <div className="contrib-panel">
+                <label><input type="checkbox" checked={consentRights} onChange={(e) => setConsentRights(e.target.checked)} /> I own the rights or have permission from all speakers.</label>
+                <label><input type="checkbox" checked={consentLicense} onChange={(e) => setConsentLicense(e.target.checked)} /> I license this recording and transcript under CC-BY-4.0.</label>
+                <input type="text" maxLength={32} value={dialectTag} onChange={(e) => setDialectTag(e.target.value)} placeholder="Optional dialect (e.g. mysuru, north-karnataka)" />
+                <button
+                  type="button"
+                  disabled={!consentRights || !consentLicense}
+                  onClick={() => setContributeStatus("Contribution gate verified locally (PII/NER scrubber endpoint pending v0.4).")}
+                >
+                  Submit opt-in clip
+                </button>
+                {contributeStatus && <small>{contributeStatus}</small>}
+              </div>
+            )}
+          </div>
+        )}
       </section>
 
       <section className="composer-section">

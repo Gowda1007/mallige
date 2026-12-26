@@ -82,7 +82,7 @@ pub trait LocalTtsEngine: Send + Sync {
     fn synthesize_pcm16(&self, text: &str) -> Result<Vec<i16>, String>;
 }
 
-/// Returns `%LOCALAPPDATA%\com.mathadumallige.desktop\models` (or platform data dir fallback).
+/// Returns `%LOCALAPPDATA%\com.mallige.desktop\models` (falling back to legacy path if populated).
 pub fn models_directory() -> PathBuf {
     #[cfg(target_os = "windows")]
     let base = std::env::var_os("LOCALAPPDATA")
@@ -95,7 +95,15 @@ pub fn models_directory() -> PathBuf {
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
         .unwrap_or_else(std::env::temp_dir);
 
-    base.join("com.mathadumallige.desktop").join("models")
+    let primary = base.join("com.mallige.desktop").join("models");
+    if primary.exists() {
+        return primary;
+    }
+    let legacy = base.join("com.mathadumallige.desktop").join("models");
+    if legacy.exists() {
+        return legacy;
+    }
+    primary
 }
 
 /// Scans `dir` for local speech model files (`.onnx`, `.bin`, `.gguf`, `.ggml`).

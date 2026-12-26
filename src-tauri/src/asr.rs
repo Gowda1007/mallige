@@ -179,18 +179,18 @@ fn has_whisper_graphs(dir: &Path) -> bool {
 }
 
 enum AsrEngine {
-    IndicCtc(crate::indic_ctc::IndicCtcEngine),
-    Whisper(WhisperOnnxEngine),
+    IndicCtc(Box<crate::indic_ctc::IndicCtcEngine>),
+    Whisper(Box<WhisperOnnxEngine>),
 }
 
 impl AsrEngine {
     fn load(model_dir: &Path) -> Result<Self, String> {
         if has_indic_ctc_graphs(model_dir) {
-            Ok(Self::IndicCtc(crate::indic_ctc::IndicCtcEngine::load(
-                model_dir,
-            )?))
+            Ok(Self::IndicCtc(Box::new(
+                crate::indic_ctc::IndicCtcEngine::load(model_dir)?,
+            )))
         } else {
-            Ok(Self::Whisper(WhisperOnnxEngine::load(model_dir)?))
+            Ok(Self::Whisper(Box::new(WhisperOnnxEngine::load(model_dir)?)))
         }
     }
 

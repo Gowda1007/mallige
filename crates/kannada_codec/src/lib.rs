@@ -1,6 +1,8 @@
+pub mod dictation_postproc;
 pub mod kanglish;
 mod sanchaya_maps;
 
+pub use dictation_postproc::{post_process_dictation, PostProcOptions};
 pub use kanglish::kanglish_to_kannada;
 
 const VIRAMA: char = '್';
@@ -463,10 +465,7 @@ pub fn nudi_to_unicode(input: &str) -> String {
     let mut index = 0;
 
     while index < chars.len() {
-        if chars[index] == '°'
-            && index > 0
-            && chars[index - 1].is_ascii_digit()
-        {
+        if chars[index] == '°' && index > 0 && chars[index - 1].is_ascii_digit() {
             output.push('°');
             index += 1;
             continue;
@@ -882,7 +881,10 @@ mod tests {
     fn converts_unicode_to_all_sanchaya_legacy_fonts() {
         use crate::{match_font_to_legacy_id, unicode_to_legacy, LegacyFont};
         let sample = "ಕನ್ನಡ";
-        assert_eq!(unicode_to_legacy(sample, LegacyFont::Nudi), unicode_to_nudi(sample));
+        assert_eq!(
+            unicode_to_legacy(sample, LegacyFont::Nudi),
+            unicode_to_nudi(sample)
+        );
         for &font in LegacyFont::all() {
             let out = unicode_to_legacy(sample, font);
             assert!(!out.is_empty(), "empty output for {:?}", font);
@@ -1023,9 +1025,18 @@ pub fn match_font_to_legacy_id(font_name: &str) -> Option<&'static str> {
         .filter(|c| c.is_ascii_alphanumeric())
         .map(|c| c.to_ascii_lowercase())
         .collect();
-    if norm.contains("nudi01") || norm.contains("nudi02") || norm.contains("nudi03") || norm.contains("nudi04") || norm.contains("nudi4") {
+    if norm.contains("nudi01")
+        || norm.contains("nudi02")
+        || norm.contains("nudi03")
+        || norm.contains("nudi04")
+        || norm.contains("nudi4")
+    {
         Some("nudi01e")
-    } else if norm.contains("nudi05") || norm.contains("nudi5") || norm.contains("nudi06") || norm.contains("nudi6") {
+    } else if norm.contains("nudi05")
+        || norm.contains("nudi5")
+        || norm.contains("nudi06")
+        || norm.contains("nudi6")
+    {
         Some("nudi5")
     } else if norm.contains("nudi") || norm.contains("baraha") {
         Some("nudi")
@@ -1084,9 +1095,9 @@ pub fn unicode_to_legacy(text: &str, font: LegacyFont) -> String {
 }
 
 fn pivot_nudi_to_x_via_bi(nudi_mono: &str, x2nudibi: &[(u16, &str)]) -> String {
-    let has_implicit_a = x2nudibi.iter().any(|&(_, frag)| {
-        substitute_by_map(frag, sanchaya_maps::NUDIBI2MONO) == "\u{c0}"
-    });
+    let has_implicit_a = x2nudibi
+        .iter()
+        .any(|&(_, frag)| substitute_by_map(frag, sanchaya_maps::NUDIBI2MONO) == "\u{c0}");
     let trimmed = drop_unneeded_bare_a(nudi_mono, has_implicit_a);
     let bi = substitute_by_map(&trimmed, sanchaya_maps::NUDIMONO2BI);
     let mut inverse: Vec<(&str, char)> = Vec::with_capacity(x2nudibi.len());
@@ -1131,7 +1142,10 @@ fn drop_unneeded_bare_a(nudi_mono: &str, has_implicit_a: bool) -> String {
 }
 
 fn is_bare_base_letter(ch: char) -> bool {
-    matches!(ch, 'P' | 'U' | 'W' | 'Z' | 'b' | 'o' | 'q' | 'v' | 'z' | 'g')
+    matches!(
+        ch,
+        'P' | 'U' | 'W' | 'Z' | 'b' | 'o' | 'q' | 'v' | 'z' | 'g'
+    )
 }
 
 fn substitute_by_map(input: &str, map: &[(u16, &str)]) -> String {
@@ -1202,12 +1216,68 @@ pub fn detect_text_script(text: &str) -> &'static str {
     let has_nudi_markers = text.chars().any(|c| {
         matches!(
             c,
-            'À' | 'Á' | 'Â' | 'Ã' | 'Ä' | 'Å' | 'Æ' | 'Ç' | 'È' | 'É' | 'Ê' | 'Ë' | 'Ì'
-                | 'Í' | 'Î' | 'Ï' | 'Ñ' | 'Ò' | 'Ó' | 'Ô' | 'Õ' | 'Ö' | '×' | 'Ø' | 'Ù'
-                | 'Ú' | 'Û' | 'Ü' | 'Ý' | 'Þ' | 'ß' | 'à' | 'á' | 'â' | 'ã' | 'ä' | 'å'
-                | 'æ' | 'ç' | 'è' | 'é' | 'ê' | 'ë' | 'ì' | 'í' | 'î' | 'ï' | 'ð' | 'ñ'
-                | 'ò' | 'ó' | 'ô' | 'õ' | 'ö' | '÷' | 'ø' | 'ù' | 'ú' | 'û' | 'ü' | 'ý'
-                | 'þ' | 'ÿ'
+            'À' | 'Á'
+                | 'Â'
+                | 'Ã'
+                | 'Ä'
+                | 'Å'
+                | 'Æ'
+                | 'Ç'
+                | 'È'
+                | 'É'
+                | 'Ê'
+                | 'Ë'
+                | 'Ì'
+                | 'Í'
+                | 'Î'
+                | 'Ï'
+                | 'Ñ'
+                | 'Ò'
+                | 'Ó'
+                | 'Ô'
+                | 'Õ'
+                | 'Ö'
+                | '×'
+                | 'Ø'
+                | 'Ù'
+                | 'Ú'
+                | 'Û'
+                | 'Ü'
+                | 'Ý'
+                | 'Þ'
+                | 'ß'
+                | 'à'
+                | 'á'
+                | 'â'
+                | 'ã'
+                | 'ä'
+                | 'å'
+                | 'æ'
+                | 'ç'
+                | 'è'
+                | 'é'
+                | 'ê'
+                | 'ë'
+                | 'ì'
+                | 'í'
+                | 'î'
+                | 'ï'
+                | 'ð'
+                | 'ñ'
+                | 'ò'
+                | 'ó'
+                | 'ô'
+                | 'õ'
+                | 'ö'
+                | '÷'
+                | 'ø'
+                | 'ù'
+                | 'ú'
+                | 'û'
+                | 'ü'
+                | 'ý'
+                | 'þ'
+                | 'ÿ'
         )
     });
     if has_nudi_markers {

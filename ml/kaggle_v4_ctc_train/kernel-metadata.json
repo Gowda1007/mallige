@@ -1,0 +1,15 @@
+{
+  "id": "nithyanandagowdahg/mallige-v4-ctc-train",
+  "title": "mallige-v4-ctc-train",
+  "code_file": "train_mms_ctc_v4.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "dataset_sources": [],
+  "competition_sources": [],
+  "kernel_sources": [],
+  "model_sources": []
+}

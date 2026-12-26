@@ -8,7 +8,7 @@ security-hardening milestone. No release should be treated as security-audited.
 Please do not report security vulnerabilities in public issues or pull
 requests. Use GitHub's **Report a vulnerability** option on the repository's
 Security tab (or
-[open a private security advisory](https://github.com/Gowda1007/mathadu-mallige/security/advisories/new)
+[open a private security advisory](https://github.com/Gowda1007/mallige/security/advisories/new)
 if private reporting is enabled). If private reporting is unavailable, contact
 the repository maintainer privately through their GitHub profile.
 

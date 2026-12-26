@@ -37,13 +37,13 @@ Keep pull requests focused and include:
 
 ## Project-specific expectations
 
-- Keep the application offline: no cloud APIs, telemetry, or external network
-  calls from app features.
+- Keep core dictation offline by default: no hidden telemetry or unrequested
+  network calls from app features.
 - Never add dictated text, pairing tokens, or user keystrokes to logs, fixtures,
   issues, screenshots, or test reports. Use synthetic text in tests.
 - Keep the Kannada codec deterministic and independent of Tauri and Windows.
-- Do not implement future roadmap phases early; check `PROGRESS.md` and discuss
-  scope in an issue first.
+- Do not implement future roadmap phases early; check open GitHub Issues and
+  discuss scope before starting.
 - Keep third-party code, mappings, fonts, and other assets under their original
   licenses and include required attribution. See
   [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).

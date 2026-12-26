@@ -1,5 +1,6 @@
 mod app_context;
 pub mod asr;
+pub mod dictation_fsm;
 mod fonts;
 pub mod indic_ctc;
 mod injector;
@@ -157,9 +158,9 @@ fn toggle_compact_mode(app: AppHandle, compact: bool) -> Result<(), String> {
         return Err("Main window unavailable".into());
     };
     #[cfg(target_os = "macos")]
-    let (pill_w, pill_h, min_w, min_h) = (220.0_f64, 36.0_f64, 200.0_f64, 34.0_f64);
+    let (pill_w, pill_h, min_w, min_h) = (244.0_f64, 36.0_f64, 220.0_f64, 34.0_f64);
     #[cfg(not(target_os = "macos"))]
-    let (pill_w, pill_h, min_w, min_h) = (276.0_f64, 46.0_f64, 240.0_f64, 42.0_f64);
+    let (pill_w, pill_h, min_w, min_h) = (296.0_f64, 46.0_f64, 260.0_f64, 42.0_f64);
 
     if compact {
         let _ = window.unmaximize();
@@ -210,7 +211,7 @@ fn minimize_app_window(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 fn close_app_window(app: AppHandle) {
-    let _ = app.remove_tray_by_id("mathadu-mallige-tray");
+    let _ = app.remove_tray_by_id("mallige-tray");
     for (_, win) in app.webview_windows() {
         let _ = win.close();
     }
@@ -266,6 +267,104 @@ impl LiveStreamState {
     }
 }
 
+#[derive(Clone, Default)]
+struct DictationFsmState(Arc<Mutex<dictation_fsm::DictationFsm>>);
+
+fn fsm_state_label(state: &dictation_fsm::State) -> String {
+    match state {
+        dictation_fsm::State::Idle => "idle".to_string(),
+        dictation_fsm::State::Listening {
+            mode: dictation_fsm::Mode::Hold,
+        } => "listening_hold".to_string(),
+        dictation_fsm::State::Listening {
+            mode: dictation_fsm::Mode::Toggle,
+        } => "listening_toggle".to_string(),
+        dictation_fsm::State::Transcribing => "transcribing".to_string(),
+        dictation_fsm::State::Pasting => "pasting".to_string(),
+        dictation_fsm::State::Error(msg) => format!("error:{msg}"),
+    }
+}
+
+#[tauri::command]
+fn apply_dictation_postproc(
+    raw: String,
+    kanglish_to_english: bool,
+    spoken_punctuation: bool,
+    strip_leading_fillers: bool,
+) -> String {
+    kannada_codec::post_process_dictation(
+        &raw,
+        kannada_codec::PostProcOptions {
+            spoken_punctuation,
+            strip_leading_fillers,
+            kanglish_to_english,
+        },
+    )
+}
+
+#[tauri::command]
+fn hotkey_press(
+    app: AppHandle,
+    fsm: tauri::State<'_, DictationFsmState>,
+) -> Result<String, String> {
+    let mut guard = fsm
+        .0
+        .lock()
+        .map_err(|_| "Dictation FSM state is unavailable".to_string())?;
+    guard.on_hotkey_press(std::time::Instant::now());
+    let label = fsm_state_label(&guard.state);
+    let _ = app.emit("dictation_fsm_state", label.clone());
+    Ok(label)
+}
+
+#[tauri::command]
+fn hotkey_release(
+    app: AppHandle,
+    fsm: tauri::State<'_, DictationFsmState>,
+) -> Result<String, String> {
+    let mut guard = fsm
+        .0
+        .lock()
+        .map_err(|_| "Dictation FSM state is unavailable".to_string())?;
+    guard.on_hotkey_release(std::time::Instant::now());
+    let label = fsm_state_label(&guard.state);
+    let _ = app.emit("dictation_fsm_state", label.clone());
+    Ok(label)
+}
+
+#[tauri::command]
+fn get_dictation_fsm_state(fsm: tauri::State<'_, DictationFsmState>) -> Result<String, String> {
+    let guard = fsm
+        .0
+        .lock()
+        .map_err(|_| "Dictation FSM state is unavailable".to_string())?;
+    Ok(fsm_state_label(&guard.state))
+}
+
+#[tauri::command]
+fn undo_last_dictation(
+    app: AppHandle,
+    fsm: tauri::State<'_, DictationFsmState>,
+) -> Result<usize, String> {
+    let chars = {
+        let mut guard = fsm
+            .0
+            .lock()
+            .map_err(|_| "Dictation FSM state is unavailable".to_string())?;
+        guard.take_undo(std::time::Instant::now())
+    };
+    if let Some(count) = chars {
+        if count > 4096 {
+            return Err("Last dictation is too long to undo automatically.".to_string());
+        }
+        injector::inject_repeated_key(injector::Key::Backspace, count)?;
+        let _ = app.emit("dictation_undone", count);
+        Ok(count)
+    } else {
+        Ok(0)
+    }
+}
+
 #[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct LiveTranscriptPayload {
@@ -278,8 +377,17 @@ fn append_and_inject_chunk(
     state: &ServerState,
     accumulated: &Arc<Mutex<String>>,
     raw_chunk: &str,
+    asr_mode: asr::AsrMode,
 ) {
-    let trimmed = raw_chunk.trim();
+    let processed = kannada_codec::post_process_dictation(
+        raw_chunk,
+        kannada_codec::PostProcOptions {
+            spoken_punctuation: true,
+            strip_leading_fillers: true,
+            kanglish_to_english: matches!(asr_mode, asr::AsrMode::Kanglish),
+        },
+    );
+    let trimmed = processed.trim();
     if trimmed.is_empty() {
         return;
     }
@@ -322,9 +430,21 @@ async fn start_native_pc_mic(
     runtime: tauri::State<'_, asr::AsrRuntime>,
     state: tauri::State<'_, ServerState>,
     live: tauri::State<'_, LiveStreamState>,
+    fsm: tauri::State<'_, DictationFsmState>,
     mode: Option<asr::AsrMode>,
 ) -> Result<String, String> {
     live.reset();
+    if let Ok(mut guard) = fsm.0.lock() {
+        if matches!(
+            guard.state,
+            dictation_fsm::State::Idle | dictation_fsm::State::Error(_)
+        ) {
+            guard.state = dictation_fsm::State::Listening {
+                mode: dictation_fsm::Mode::Toggle,
+            };
+            let _ = app.emit("dictation_fsm_state", fsm_state_label(&guard.state));
+        }
+    }
     let warm_runtime = runtime.inner().clone();
     let warm_assets = asr::AsrAssets::resolve(&app);
     std::thread::spawn(move || {
@@ -332,13 +452,23 @@ async fn start_native_pc_mic(
     });
     let mic_clone = mic.inner().clone();
     let app_for_mic = app.clone();
-    let device_name = tauri::async_runtime::spawn_blocking(move || {
+    let device_name = match tauri::async_runtime::spawn_blocking(move || {
         mic_clone.start(move |level| {
             let _ = app_for_mic.emit("pc_mic_level", level);
         })
     })
     .await
-    .map_err(|e| format!("Mic start worker failed: {e}"))??;
+    .map_err(|e| format!("Mic start worker failed: {e}"))?
+    {
+        Ok(name) => name,
+        Err(err) => {
+            if let Ok(mut guard) = fsm.0.lock() {
+                guard.on_error(err.clone());
+                let _ = app.emit("dictation_fsm_state", fsm_state_label(&guard.state));
+            }
+            return Err(err);
+        }
+    };
 
     let stop_flag = Arc::new(AtomicBool::new(false));
     let stop_worker = Arc::clone(&stop_flag);
@@ -360,7 +490,13 @@ async fn start_native_pc_mic(
                 }
                 if let Some(chunk) = mic_stream.take_chunk_if_ready(40_000, 16_000 * 6, 0.005) {
                     if let Ok(text) = runtime_stream.transcribe(&assets_stream, &chunk, asr_mode) {
-                        append_and_inject_chunk(&app_stream, &state_stream, &acc_stream, &text);
+                        append_and_inject_chunk(
+                            &app_stream,
+                            &state_stream,
+                            &acc_stream,
+                            &text,
+                            asr_mode,
+                        );
                     }
                 }
             }
@@ -398,22 +534,53 @@ async fn transcribe_pc_mic(
     runtime: tauri::State<'_, asr::AsrRuntime>,
     state: tauri::State<'_, ServerState>,
     live: tauri::State<'_, LiveStreamState>,
+    fsm: tauri::State<'_, DictationFsmState>,
     mode: asr::AsrMode,
 ) -> Result<String, String> {
     let live_clone = live.inner().clone();
     let mic_clone = mic.inner().clone();
     let runtime = runtime.inner().clone();
     let state = state.inner().clone();
+    let fsm_clone = fsm.inner().clone();
     let assets = asr::AsrAssets::resolve(&app);
     tauri::async_runtime::spawn_blocking(move || {
+        if let Ok(mut guard) = fsm_clone.0.lock() {
+            if matches!(
+                guard.state,
+                dictation_fsm::State::Idle | dictation_fsm::State::Listening { .. }
+            ) {
+                guard.state = dictation_fsm::State::Transcribing;
+                let _ = app.emit("dictation_fsm_state", fsm_state_label(&guard.state));
+            }
+        }
         let prior = live_clone.stop_and_take();
         let samples = mic_clone.stop_and_take_recording();
         let acc = Arc::new(Mutex::new(prior));
         if samples.len() >= 4_000 {
-            let tail = runtime.transcribe(&assets, &samples, mode)?;
-            append_and_inject_chunk(&app, &state, &acc, &tail);
+            match runtime.transcribe(&assets, &samples, mode) {
+                Ok(tail) => append_and_inject_chunk(&app, &state, &acc, &tail, mode),
+                Err(err) => {
+                    if let Ok(mut guard) = fsm_clone.0.lock() {
+                        guard.on_error(err.clone());
+                        let _ = app.emit("dictation_fsm_state", fsm_state_label(&guard.state));
+                    }
+                    return Err(err);
+                }
+            }
         }
-        Ok(acc.lock().map(|s| s.clone()).unwrap_or_default())
+        let final_text = acc.lock().map(|s| s.clone()).unwrap_or_default();
+        if let Ok(mut guard) = fsm_clone.0.lock() {
+            if final_text.trim().is_empty() {
+                guard.state = dictation_fsm::State::Idle;
+            } else {
+                // append_and_inject_chunk appends a trailing space after the utterance.
+                let injected = format!("{final_text} ");
+                guard.on_transcription_complete(&injected, std::time::Instant::now());
+                guard.on_paste_complete();
+            }
+            let _ = app.emit("dictation_fsm_state", fsm_state_label(&guard.state));
+        }
+        Ok(final_text)
     })
     .await
     .map_err(|e| format!("ASR worker failed: {e}"))?
@@ -436,9 +603,19 @@ async fn transcribe_phone_audio(
         .collect::<Vec<_>>();
     let assets = asr::AsrAssets::resolve(&app);
     let runtime = runtime.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || runtime.transcribe(&assets, &samples, mode))
-        .await
-        .map_err(|error| format!("ASR worker failed: {error}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        let raw = runtime.transcribe(&assets, &samples, mode)?;
+        Ok(kannada_codec::post_process_dictation(
+            &raw,
+            kannada_codec::PostProcOptions {
+                spoken_punctuation: true,
+                strip_leading_fillers: true,
+                kanglish_to_english: matches!(mode, asr::AsrMode::Kanglish),
+            },
+        ))
+    })
+    .await
+    .map_err(|error| format!("ASR worker failed: {error}"))?
 }
 
 #[tauri::command]
@@ -632,7 +809,7 @@ fn render_flower_icon(flower: &str, dark: bool) -> tauri::image::Image<'static> 
 #[tauri::command]
 fn set_flower_icon_theme(app: AppHandle, flower: String, dark: Option<bool>) -> Result<(), String> {
     let icon = render_flower_icon(&flower, dark.unwrap_or(true));
-    if let Some(tray) = app.tray_by_id("mathadu-mallige-tray") {
+    if let Some(tray) = app.tray_by_id("mallige-tray") {
         let _ = tray.set_icon(Some(icon.clone()));
     }
     if let Some(win) = app.get_webview_window("main") {
@@ -696,8 +873,8 @@ async fn check_for_app_update() -> Result<String, String> {
         "--max-time",
         "5",
         "-H",
-        "User-Agent: MathaduMallige-Updater",
-        "https://api.github.com/repos/Gowda1007/mathadu-mallige/releases/latest",
+        "User-Agent: Mallige-Updater",
+        "https://api.github.com/repos/Gowda1007/mallige/releases/latest",
     ]);
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000);
@@ -772,7 +949,7 @@ fn build_tray(app: &mut tauri::App) -> tauri::Result<()> {
         .default_window_icon()
         .cloned()
         .unwrap_or_else(|| tauri::image::Image::new_owned(vec![20, 107, 93, 255], 1, 1));
-    TrayIconBuilder::with_id("mathadu-mallige-tray")
+    TrayIconBuilder::with_id("mallige-tray")
         .icon(icon)
         .tooltip("Mallige - Modern Kannada Voice. Classic Nudi Support.")
         .menu(&menu)
@@ -812,11 +989,19 @@ fn clear_denied_webview_mic_pref() {
     let Ok(local_app_data) = std::env::var("LOCALAPPDATA") else {
         return;
     };
-    let prefs_path = std::path::PathBuf::from(local_app_data)
-        .join("com.mathadumallige.desktop")
-        .join("EBWebView")
-        .join("Default")
-        .join("Preferences");
+    let prefs_path = ["com.mallige.desktop", "com.mathadumallige.desktop"]
+        .into_iter()
+        .map(|id| {
+            std::path::PathBuf::from(&local_app_data)
+                .join(id)
+                .join("EBWebView")
+                .join("Default")
+                .join("Preferences")
+        })
+        .find(|p| p.exists());
+    let Some(prefs_path) = prefs_path else {
+        return;
+    };
     let Ok(raw) = std::fs::read_to_string(&prefs_path) else {
         return;
     };
@@ -864,12 +1049,46 @@ pub fn run() {
         builder = builder.plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(move |app, shortcut, event| {
+                    if shortcut == &mic_shortcut {
+                        let fsm = app.state::<DictationFsmState>();
+                        if let Ok(mut guard) = fsm.0.lock() {
+                            let before_listening =
+                                matches!(guard.state, dictation_fsm::State::Listening { .. });
+                            match event.state() {
+                                ShortcutState::Pressed => {
+                                    guard.on_hotkey_press(std::time::Instant::now());
+                                    if !before_listening
+                                        && matches!(
+                                            guard.state,
+                                            dictation_fsm::State::Listening { .. }
+                                        )
+                                    {
+                                        let _ = app.emit("global_start_mic", ());
+                                    } else if before_listening
+                                        && matches!(guard.state, dictation_fsm::State::Transcribing)
+                                    {
+                                        let _ = app.emit("global_stop_mic", ());
+                                    }
+                                }
+                                ShortcutState::Released => {
+                                    guard.on_hotkey_release(std::time::Instant::now());
+                                    if before_listening
+                                        && matches!(guard.state, dictation_fsm::State::Transcribing)
+                                    {
+                                        let _ = app.emit("global_stop_mic", ());
+                                    }
+                                }
+                            }
+                            let _ = app.emit("dictation_fsm_state", fsm_state_label(&guard.state));
+                        } else if event.state() == ShortcutState::Pressed {
+                            let _ = app.emit("global_toggle_mic", ());
+                        }
+                        return;
+                    }
                     if event.state() != ShortcutState::Pressed {
                         return;
                     }
-                    if shortcut == &mic_shortcut {
-                        let _ = app.emit("global_toggle_mic", ());
-                    } else if shortcut == &mode_shortcut {
+                    if shortcut == &mode_shortcut {
                         let state = app.state::<ServerState>();
                         let next = match state.current_mode() {
                             InputMode::Unicode => InputMode::Nudi,
@@ -923,13 +1142,19 @@ pub fn run() {
             convert_text_between_scripts,
             check_for_app_update,
             set_flower_icon_theme,
-            sync_petals_overlay
+            sync_petals_overlay,
+            apply_dictation_postproc,
+            hotkey_press,
+            hotkey_release,
+            get_dictation_fsm_state,
+            undo_last_dictation
         ])
         .setup(|app| {
             app.manage(typing_engine::TypingEngineState::default());
             app.manage(speech::NativeMicState::default());
             app.manage(asr::AsrRuntime::default());
             app.manage(LiveStreamState::default());
+            app.manage(DictationFsmState::default());
             let (listener, state) =
                 tauri::async_runtime::block_on(server::bind()).map_err(std::io::Error::other)?;
             let info = state.info().map_err(std::io::Error::other)?;

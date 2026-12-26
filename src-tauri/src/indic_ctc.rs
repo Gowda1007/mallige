@@ -333,8 +333,8 @@ impl IndicCtcEngine {
         let (_, lengths) = encoded_length
             .try_extract_tensor::<i64>()
             .map_err(|e| format!("Invalid CTC encoded length: {e}"))?;
-        let frame_count = (lengths.first().copied().unwrap_or(shape[1] as i64).max(0) as usize)
-            .min(shape[1] as usize);
+        let frame_count =
+            (lengths.first().copied().unwrap_or(shape[1]).max(0) as usize).min(shape[1] as usize);
         let vocab = self
             .vocab
             .get("kn")

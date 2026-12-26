@@ -168,14 +168,14 @@ export function relayUrl(site: string): string {
 export async function publicRelayStatus() {
   if (!process.env.REDIS_URL) {
     return {
-      app: "Mathadu Mallige Phone Relay",
+      app: "Mallige Phone Relay",
       relay: process.env.NODE_ENV === "production" ? "needs-redis" : "local-preview-only",
     };
   }
   try {
     await getRedis()?.ping();
-    return { app: "Mathadu Mallige Phone Relay", relay: "ready" };
+    return { app: "Mallige Phone Relay", relay: "ready" };
   } catch {
-    return { app: "Mathadu Mallige Phone Relay", relay: "redis-unavailable" };
+    return { app: "Mallige Phone Relay", relay: "redis-unavailable" };
   }
 }

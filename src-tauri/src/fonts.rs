@@ -42,6 +42,8 @@ const ALLOWED_OFFICIAL_URLS: &[&str] = &[
     "https://fonts.google.com/?subset=kannada",
     "https://fonts.sanchaya.net",
     "https://github.com/sanchaya/kannada-font-converter",
+    "https://github.com/Gowda1007/mallige",
+    "https://github.com/Gowda1007/mallige/issues",
     "https://github.com/Gowda1007/mathadu-mallige",
     "https://github.com/Gowda1007/mathadu-mallige/issues",
 ];
@@ -199,7 +201,7 @@ pub fn user_font_install_dir() -> Result<PathBuf, String> {
             .join(".local")
             .join("share")
             .join("fonts")
-            .join("mathadu-mallige"))
+            .join("mallige"))
     }
 }
 
@@ -634,7 +636,7 @@ fn notify_os_font_change() -> String {
 #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
 fn notify_os_font_change() -> String {
     let _ = Command::new("fc-cache").arg("-f").status();
-    "Installed to ~/.local/share/fonts/mathadu-mallige and refreshed fontconfig.".to_owned()
+    "Installed to ~/.local/share/fonts/mallige and refreshed fontconfig.".to_owned()
 }
 
 #[cfg(test)]
@@ -643,7 +645,7 @@ mod tests {
 
     #[test]
     fn detects_installed_fonts_from_filenames() {
-        let tmp = std::env::temp_dir().join("mathadu_mallige_font_scan_test");
+        let tmp = std::env::temp_dir().join("mallige_font_scan_test");
         let _ = fs::remove_dir_all(&tmp);
         fs::create_dir_all(&tmp).unwrap();
         fs::write(tmp.join("Nudi01e.ttf"), b"dummy").unwrap();
@@ -676,7 +678,7 @@ mod tests {
 
     #[test]
     fn scans_downloads_for_kannada_font_archives_and_ttfs() {
-        let tmp = std::env::temp_dir().join("mathadu_mallige_downloads_scan_test");
+        let tmp = std::env::temp_dir().join("mallige_downloads_scan_test");
         let _ = fs::remove_dir_all(&tmp);
         fs::create_dir_all(&tmp).unwrap();
         fs::write(tmp.join("Nudi_6.1_fonts.zip"), b"zip").unwrap();

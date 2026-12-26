@@ -1,0 +1,15 @@
+{
+  "id": "nithyanandagowdahg/mallige-v4-post-audit-ai-repair",
+  "title": "Mallige v4 Post-Audit AI Repair",
+  "code_file": "repair_audit_v4.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": false,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "dataset_sources": [],
+  "competition_sources": [],
+  "kernel_sources": [],
+  "model_sources": []
+}

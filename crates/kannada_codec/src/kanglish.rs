@@ -77,7 +77,9 @@ pub fn kanglish_to_kannada(input: &str) -> String {
             out.push_str(c_kn);
             rest = &rest[c_latin.len()..];
 
-            if let Some((v_latin, _, matra)) = VOWELS.iter().find(|&&(pat, _, _)| rest.starts_with(pat)) {
+            if let Some((v_latin, _, matra)) =
+                VOWELS.iter().find(|&&(pat, _, _)| rest.starts_with(pat))
+            {
                 out.push_str(matra);
                 rest = &rest[v_latin.len()..];
             } else if rest.starts_with('M') {
@@ -86,7 +88,11 @@ pub fn kanglish_to_kannada(input: &str) -> String {
             } else if rest.starts_with('H') {
                 out.push('ಃ');
                 rest = &rest[1..];
-            } else if rest.chars().next().is_some_and(|ch| ch.is_ascii_alphabetic()) {
+            } else if rest
+                .chars()
+                .next()
+                .is_some_and(|ch| ch.is_ascii_alphabetic())
+            {
                 out.push('್');
             } else {
                 // Word-final consonant without explicit vowel keeps halant in Kanglish
@@ -95,7 +101,8 @@ pub fn kanglish_to_kannada(input: &str) -> String {
             continue;
         }
 
-        if let Some((v_latin, indep, _)) = VOWELS.iter().find(|&&(pat, _, _)| rest.starts_with(pat)) {
+        if let Some((v_latin, indep, _)) = VOWELS.iter().find(|&&(pat, _, _)| rest.starts_with(pat))
+        {
             out.push_str(indep);
             rest = &rest[v_latin.len()..];
             continue;

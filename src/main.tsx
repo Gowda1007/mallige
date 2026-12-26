@@ -4,117 +4,37 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef, useState } from "react";
 import { UI_COPY, resolveUiLang, type UiLangPref } from "./i18n";
+import { KeyboardIcon, MalligeIcon, PhoneIcon } from "./components/Icons";
+import { FloatingPill } from "./components/FloatingPill";
+import { FontsTab } from "./components/FontsTab";
+import { UpdatesTab } from "./components/UpdatesTab";
+import { getSeasonalFlower } from "./lib/flowers";
+import type {
+  ActiveAppContext,
+  AppView,
+  AsrMode,
+  AsrStatus,
+  DownloadFontCandidate,
+  FlowerChoice,
+  FlowerPalette,
+  FontDetectionReport,
+  FontFamilyStatus,
+  InputMode,
+  LanInterface,
+  LegacyFontInfo,
+  MicSource,
+  PillAnim,
+  PillIntensity,
+  SettingsTab,
+  ThemeMode,
+  TypingLayout,
+} from "./types/app";
 import "./style.css";
-
-type InputMode = "unicode" | "nudi";
-type MicSource = "phone" | "pc";
-type AsrMode = "formal" | "casual" | "kanglish" | "unprompted";
-type AsrStatus = {
-  asrReady: boolean;
-  modelReady: boolean;
-  modelDir: string;
-  lexiconReady: boolean;
-  suiteReady: boolean;
-  maxClipSeconds: number;
-  modes: string[];
-};
-type AppView = "main" | "settings";
-type SettingsTab = "general" | "typing" | "fonts" | "updates";
-type PillAnim = "flower" | "waves" | "halo";
-type PillIntensity = "gentle" | "balanced" | "vivid";
-type FlowerPalette = "mallige" | "sampige" | "sevantige" | "kanakaambara" | "neelambari";
-type FlowerChoice = "seasonal" | FlowerPalette;
-
-function getSeasonalFlower(date = new Date()): { flower: FlowerPalette; en: string; kn: string } {
-  const m = date.getMonth(); // 0=Jan..11=Dec
-  if (m === 11) return { flower: "sevantige", en: "Sevantige (Winter)", kn: "ಸೇವಂತಿಗೆ (ಚಳಿಗಾಲ)" };
-  if (m === 0 || m === 1) return { flower: "mallige", en: "Mallige (Winter)", kn: "ಮಲ್ಲಿಗೆ (ಶಿಶಿರ)" };
-  if (m >= 2 && m <= 4) return { flower: "mallige", en: "Mallige (Summer)", kn: "ಮಲ್ಲಿಗೆ (ಬೇಸಿಗೆ)" };
-  if (m === 5 || m === 6) return { flower: "sampige", en: "Sampige (Monsoon)", kn: "ಸಂಪಿಗೆ (ಮಳೆಗಾಲ)" };
-  if (m === 7 || m === 8) return { flower: "neelambari", en: "Neelambari (Monsoon)", kn: "ನೀಲಾಂಬರಿ (ಮಳೆಗಾಲ)" };
-  if (m === 9) return { flower: "kanakaambara", en: "Kanakaambara (Festive)", kn: "ಕನಕಾಂಬರ (ಶರತ್)" };
-  return { flower: "sevantige", en: "Sevantige (Festive)", kn: "ಸೇವಂತಿಗೆ (ಶರತ್)" };
-}
-
-function PhoneIcon({ size = 15 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
-      <rect x="6" y="2" width="12" height="20" rx="2.5" />
-      <line x1="12" y1="18" x2="12.01" y2="18" />
-    </svg>
-  );
-}
-
-function KeyboardIcon({ size = 15 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
-      <rect x="2" y="5" width="20" height="14" rx="2" />
-      <path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M10 13h.01M14 13h.01M18 13h.01M8 16h8" />
-    </svg>
-  );
-}
-
-function MalligeIcon({ size = 16 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true" style={{ flexShrink: 0, filter: "drop-shadow(0 1px 2px rgba(0,0,0,0.28))" }}>
-      {[0, 51, 102, 153, 204, 255, 306].map((deg) => (
-        <ellipse key={deg} cx="16" cy="7.5" rx="3.2" ry="6.2" fill="#ffffff" opacity="0.96" transform={`rotate(${deg} 16 16)`} />
-      ))}
-      <circle cx="16" cy="16" r="3.6" fill="#eab308" />
-    </svg>
-  );
-}
-type ThemeMode = "system" | "dark" | "light";
-type TypingLayout = "off" | "phonetic" | "kagapa" | "inscript";
-
-interface ActiveAppContext {
-  processName: string;
-  keyboardLayoutId: string;
-  keyboardLayoutLabel: string;
-  isWordOrDtp: boolean;
-  isLegacyDtp?: boolean;
-  recommendedMode?: string;
-  recommendedFontId?: string;
-}
-
-interface LanInterface {
-  name: string;
-  ip: string;
-  isVpn: boolean;
-}
-
-interface LegacyFontInfo {
-  id: string;
-  label: string;
-}
-
-interface FontFamilyStatus {
-  id: string;
-  label: string;
-  installed: boolean;
-  matchedFiles: string[];
-  officialUrl: string | null;
-  licenseNote: string;
-  guide: string;
-}
-
-interface FontDetectionReport {
-  os: string;
-  fontInstallDir: string;
-  installedCount: number;
-  families: FontFamilyStatus[];
-}
 
 interface FontInstallResult {
   installedFiles: string[];
   targetDir: string;
   note: string;
-}
-
-interface DownloadFontCandidate {
-  filename: string;
-  path: string;
-  sizeKb: number;
 }
 
 interface ConnectionInfo {
@@ -242,7 +162,13 @@ function App() {
   const [pcListening, setPcListening] = useState(false);
   const pillAutoCollapsedRef = useRef(false);
   const [liveTranscript, setLiveTranscript] = useState("");
-  const [asrMode] = useState<AsrMode>("casual");
+  const [asrMode, setAsrMode] = useState<AsrMode>(() => {
+    const saved = localStorage.getItem("mallige_asr_mode");
+    return saved === "formal" || saved === "casual" || saved === "kanglish" ? saved : "casual";
+  });
+  const [fsmState, setFsmState] = useState<string>("idle");
+  const [canUndo, setCanUndo] = useState(false);
+  const undoTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (!pcListening) {
@@ -672,11 +598,28 @@ function App() {
         setMicSource("pc");
         void toggleLocalPcMicRef.current();
       }),
+      listen("global_start_mic", () => {
+        setMicSource("pc");
+        if (!pcListeningRef.current) {
+          void toggleLocalPcMicRef.current();
+        }
+      }),
+      listen("global_stop_mic", () => {
+        if (pcListeningRef.current) {
+          void toggleLocalPcMicRef.current();
+        }
+      }),
       listen("token_reset", () => void refresh()),
       listen<number>("pc_mic_level", (event) => setAudioLevel(Math.min(1, event.payload * 3))),
+      listen<string>("dictation_fsm_state", (event) => setFsmState(event.payload)),
+      listen<number>("dictation_undone", () => {
+        setCanUndo(false);
+        if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
+      }),
     ];
     return () => {
       window.removeEventListener("focus", onFocus);
+      if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
       void Promise.all(unlisteners).then((cleanup) => cleanup.forEach((dispose) => dispose()));
     };
   }, []);
@@ -771,6 +714,22 @@ function App() {
     localStorage.setItem("pill_anim", next);
   }
 
+  async function handleUndoDictation() {
+    try {
+      const removed = await invoke<number>("undo_last_dictation");
+      setCanUndo(false);
+      if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
+      if (removed > 0) {
+        setPcMicStatus(`Undid last dictation (${removed} chars).`);
+      }
+    } catch (reason) {
+      setPcMicStatus(String(reason));
+    }
+  }
+
+  const pcListeningRef = useRef(pcListening);
+  pcListeningRef.current = pcListening;
+
   const toggleLocalPcMicRef = useRef(toggleLocalPcMic);
   toggleLocalPcMicRef.current = toggleLocalPcMic;
 
@@ -790,6 +749,9 @@ function App() {
         setTypingPulse(true);
         window.setTimeout(() => setTypingPulse(false), 450);
         setTestVerified(true);
+        setCanUndo(true);
+        if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
+        undoTimerRef.current = window.setTimeout(() => setCanUndo(false), 15_000);
         if (compact && !pillPinned) {
           window.setTimeout(() => void minimizeToTray(), 900);
         }
@@ -884,114 +846,38 @@ function App() {
   const dropdownFonts = installedLegacyFonts.length > 0 ? installedLegacyFonts : fonts.slice(0, 1);
 
   if (compact) {
-    const amp = pillIntensity === "gentle" ? 0.65 : pillIntensity === "vivid" ? 1.45 : 1;
-    const scale = typingPulse ? 1 + 0.22 * amp : 1 + audioLevel * 0.28 * amp;
-    const haloScale = typingPulse ? 1 + 0.35 * amp : 1 + audioLevel * 0.42 * amp;
-    const nextAnim: PillAnim = pillAnim === "flower" ? "waves" : pillAnim === "waves" ? "halo" : "flower";
-    const liveSnippet = liveTranscript.trim();
-    const statusText = asrBusy
-      ? t.pillTyping
-      : pcListening && liveSnippet
-        ? (liveSnippet.length > 26 ? `…${liveSnippet.slice(-26)}` : liveSnippet)
-        : typingPulse
-          ? t.pillTyping
-          : pcListening
-            ? t.pillListening
-            : clients > 0
-              ? t.pillPhoneLive
-              : t.pillReady;
     return (
-      <main
-        className={`pill-shell ${pcListening ? "is-listening" : ""} ${typingPulse ? "is-typing" : ""}`}
-        data-tauri-drag-region
-        onMouseDown={(e) => {
-          pillDragOriginRef.current = { x: e.clientX, y: e.clientY };
-          void startDrag(e);
+      <FloatingPill
+        pillAnim={pillAnim}
+        pillIntensity={pillIntensity}
+        pillPinned={pillPinned}
+        pcListening={pcListening}
+        typingPulse={typingPulse}
+        asrBusy={asrBusy}
+        audioLevel={audioLevel}
+        clients={clients}
+        liveTranscript={liveTranscript}
+        asrStatus={asrStatus}
+        fsmState={fsmState}
+        canUndo={canUndo}
+        labels={{
+          pillTyping: t.pillTyping,
+          pillListening: t.pillListening,
+          pillPhoneLive: t.pillPhoneLive,
+          pillReady: t.pillReady,
         }}
-        onClick={(e) => {
-          const el = e.target as HTMLElement | null;
-          if (el?.closest("button, a, input, select, textarea, label")) return;
-          const origin = pillDragOriginRef.current;
-          pillDragOriginRef.current = null;
-          if (origin && Math.hypot(e.clientX - origin.x, e.clientY - origin.y) > 5) return;
-          void setFloatingPill(false);
+        onStartDrag={(e) => void startDrag(e)}
+        onExpandSettings={() => void setFloatingPill(false)}
+        onCycleAnim={selectPillAnim}
+        onToggleMic={() => void toggleLocalPcMic()}
+        onUndo={() => void handleUndoDictation()}
+        onTogglePin={() => {
+          const next = !pillPinned;
+          setPillPinned(next);
+          localStorage.setItem("pill_pinned", String(next));
         }}
-        title="Click to open Settings · Drag to move"
-      >
-        <button
-          type="button"
-          className="pill-anim-btn"
-          onClick={() => selectPillAnim(nextAnim)}
-          title="Click to cycle Mallige Bloom / Mallige + Waves / Mallige Halo"
-        >
-          <span className="pill-logo-badge">
-            {pillAnim === "halo" && (
-              <span
-                className={`pill-halo ${typingPulse ? "is-typing" : ""}`}
-                style={{ transform: `scale(${haloScale.toFixed(2)})` }}
-                aria-hidden="true"
-              />
-            )}
-            <svg
-              className={`mallige-svg ${typingPulse ? "is-typing" : ""}`}
-              width="20"
-              height="20"
-              viewBox="0 0 32 32"
-              style={
-                pillAnim === "flower"
-                  ? { transform: `scale(${scale.toFixed(2)}) rotate(${typingPulse ? Math.round(20 * amp) : Math.round(audioLevel * 14 * amp)}deg)` }
-                  : { transform: `scale(${typingPulse ? (1 + 0.12 * amp).toFixed(2) : "1"})` }
-              }
-              aria-hidden="true"
-            >
-              {[0, 51, 102, 153, 204, 255, 306].map((deg) => (
-                <ellipse
-                  key={deg}
-                  cx="16"
-                  cy="7.5"
-                  rx="3.2"
-                  ry="6.2"
-                  fill={typingPulse ? "#fef08a" : "var(--logo-petal)"}
-                  opacity="0.95"
-                  transform={`rotate(${deg} 16 16)`}
-                />
-              ))}
-              <circle cx="16" cy="16" r="3.6" fill={typingPulse ? "#f59e0b" : "var(--logo-center)"} />
-            </svg>
-          </span>
-          {pillAnim === "waves" && (
-            <span className={`wave-bars ${typingPulse ? "is-typing" : ""}`} aria-hidden="true">
-              {[0.45, 0.9, 1.0, 0.7].map((w, idx) => {
-                const active = typingPulse ? 0.85 : pcListening ? Math.max(0.25, audioLevel) : clients > 0 ? 0.45 : 0.2;
-                const px = Math.round(4 + w * active * 12 * amp);
-                return <i key={idx} style={{ height: `${Math.min(18, px)}px` }} />;
-              })}
-            </span>
-          )}
-        </button>
-        <span className={`pill-dot ${asrStatus?.asrReady ? "is-ready" : ""}`} title={asrStatus?.asrReady ? "Offline ASR ready" : "ASR loading"} />
-        <span className="pill-state" data-tauri-drag-region>{statusText}</span>
-        <button
-          type="button"
-          className={`pill-btn ${pcListening ? "is-active" : ""}`}
-          onClick={() => void toggleLocalPcMic()}
-          title={pcListening ? "Stop listening" : "Start listening"}
-        >
-          {pcListening ? "⏹" : "🎙"}
-        </button>
-        <button
-          type="button"
-          className={`pill-btn ${pillPinned ? "is-pinned" : ""}`}
-          onClick={() => {
-            const next = !pillPinned;
-            setPillPinned(next);
-            localStorage.setItem("pill_pinned", String(next));
-          }}
-          title={pillPinned ? "Pinned (click to auto-hide when idle)" : "Auto-hides when idle (click to pin)"}
-        >
-          📌
-        </button>
-      </main>
+        dragOriginRef={pillDragOriginRef}
+      />
     );
   }
 
@@ -1279,82 +1165,32 @@ function App() {
           )}
 
           {settingsTab === "fonts" && (
-            <div className="fonts-body">
-              <div className="fonts-toolbar">
-                <label className="quiet-action font-upload-btn">
-                  {t.importFontBtn}
-                  <input type="file" accept=".ttf,.otf,.zip" onChange={(e) => void handleFontUpload(e)} hidden />
-                </label>
-                <button type="button" className="quiet-action" disabled={fontBusy} onClick={() => void scanDownloads()}>
-                  {t.scanDownloads}
-                </button>
-                <button type="button" className="quiet-action" disabled={fontBusy} onClick={() => void installNotoDirect()}>
-                  {t.installNotoBtn}
-                </button>
-              </div>
-              {fontNotice && <p className="font-notice">{fontNotice}</p>}
-              {downloadCandidates.length > 0 && (
-                <ul className="font-list">
-                  {downloadCandidates.map((cand) => (
-                    <li key={cand.path} className="font-item">
-                      <div>
-                        <strong>{cand.filename}</strong>
-                        <small>{cand.sizeKb} KB</small>
-                      </div>
-                      <button type="button" className="quiet-action" disabled={fontBusy} onClick={() => void installFromDownloads(cand)}>
-                        {t.installBtn}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {fontReport && (
-                <>
-                  <ul className="font-list">
-                    {fontReport.families
-                      .filter((fam) => fam.installed || showMissingFonts)
-                      .map((fam) => (
-                        <li key={fam.id} className="font-item">
-                          <div>
-                            <strong>{fam.label}</strong>
-                            <small>
-                              {fam.installed
-                                ? `${fam.matchedFiles.length} ${t.filesDetectedLabel}`
-                                : fam.licenseNote}
-                            </small>
-                          </div>
-                          <div className="font-actions">
-                            <span className={`font-badge ${fam.installed ? "is-ok" : ""}`}>
-                              {fam.installed ? t.installedBadge : t.notFoundBadge}
-                            </span>
-                            {fam.id === "noto" && !fam.installed && (
-                              <button type="button" className="quiet-action" disabled={fontBusy} onClick={() => void installNotoDirect()}>
-                                {t.oneClickInstall}
-                              </button>
-                            )}
-                            {!fam.installed && fam.officialUrl && (
-                              <button type="button" className="quiet-action" onClick={() => void openOfficialFontPage(fam)}>
-                                {t.downloadBtn}
-                              </button>
-                            )}
-                          </div>
-                        </li>
-                      ))}
-                  </ul>
-                  {fontReport.families.some((fam) => !fam.installed) && (
-                    <button
-                      type="button"
-                      className="quiet-link"
-                      onClick={() => setShowMissingFonts((prev) => !prev)}
-                    >
-                      {showMissingFonts
-                        ? t.hideOtherFonts
-                        : `${t.showOtherFonts} (${fontReport.families.filter((f) => !f.installed).length})`}
-                    </button>
-                  )}
-                </>
-              )}
-            </div>
+            <FontsTab
+              fontBusy={fontBusy}
+              fontNotice={fontNotice}
+              downloadCandidates={downloadCandidates}
+              fontReport={fontReport}
+              showMissingFonts={showMissingFonts}
+              labels={{
+                importFontBtn: t.importFontBtn,
+                scanDownloads: t.scanDownloads,
+                installNotoBtn: t.installNotoBtn,
+                installBtn: t.installBtn,
+                filesDetectedLabel: t.filesDetectedLabel,
+                installedBadge: t.installedBadge,
+                notFoundBadge: t.notFoundBadge,
+                oneClickInstall: t.oneClickInstall,
+                downloadBtn: t.downloadBtn,
+                hideOtherFonts: t.hideOtherFonts,
+                showOtherFonts: t.showOtherFonts,
+              }}
+              onFontUpload={(e) => void handleFontUpload(e)}
+              onScanDownloads={() => void scanDownloads()}
+              onInstallNotoDirect={() => void installNotoDirect()}
+              onInstallFromDownloads={(cand) => void installFromDownloads(cand)}
+              onOpenOfficialFontPage={(fam) => void openOfficialFontPage(fam)}
+              onToggleShowMissing={() => setShowMissingFonts((prev) => !prev)}
+            />
           )}
 
           {settingsTab === "typing" && (
@@ -1471,70 +1307,33 @@ function App() {
           )}
 
           {settingsTab === "updates" && (
-            <div className="fonts-body">
-              <div className="font-item">
-                <div>
-                  <strong>{t.airUpdateTitle}</strong>
-                  <small>{t.airUpdateSub}</small>
-                </div>
-                <div className="font-actions">
-                  <button
-                    type="button"
-                    className="quiet-action"
-                    aria-pressed={autoAirUpdate}
-                    onClick={() => {
-                      const next = !autoAirUpdate;
-                      setAutoAirUpdate(next);
-                      localStorage.setItem("mallige_air_update", String(next));
-                    }}
-                  >
-                    {autoAirUpdate ? t.autoUpdateOn : t.autoUpdateOff}
-                  </button>
-                  <button
-                    type="button"
-                    className="quiet-action"
-                    onClick={() => {
-                      setUpdateStatus(t.checkingUpdates);
-                      void invoke<string>("check_for_app_update")
-                        .then((msg) => setUpdateStatus(msg))
-                        .catch((err) => setUpdateStatus(String(err)));
-                    }}
-                  >
-                    {t.checkNow}
-                  </button>
-                </div>
-              </div>
-              {updateStatus && <p className="font-notice">{updateStatus}</p>}
-              <div className="font-item">
-                <div>
-                  <strong>{t.aboutVersionTitle}</strong>
-                  <small>{t.aboutVersionSub}</small>
-                </div>
-                <div className="font-actions">
-                  <button type="button" className="quiet-action" onClick={() => void openExternalLink("https://github.com/Gowda1007/mathadu-mallige")}>
-                    {t.githubBtn}
-                  </button>
-                  <button type="button" className="quiet-action" onClick={() => void openExternalLink("https://github.com/Gowda1007/mathadu-mallige/issues")}>
-                    {t.helpIssuesBtn}
-                  </button>
-                </div>
-              </div>
-              <div className="font-item">
-                <div>
-                  <strong>{t.sanchayaTitle}</strong>
-                  <small>{t.sanchayaSub}</small>
-                </div>
-                <button type="button" className="quiet-action" onClick={() => void openExternalLink("https://github.com/sanchaya/kannada-font-converter")}>
-                  {t.upstreamRepoBtn}
-                </button>
-              </div>
-              <div className="font-item">
-                <div>
-                  <strong>{t.tipsTitle}</strong>
-                  <small>{t.tipsSub}</small>
-                </div>
-              </div>
-            </div>
+            <UpdatesTab
+              autoAirUpdate={autoAirUpdate}
+              updateStatus={updateStatus}
+              labels={{
+                airUpdateTitle: t.airUpdateTitle,
+                airUpdateSub: t.airUpdateSub,
+                autoUpdateOn: t.autoUpdateOn,
+                autoUpdateOff: t.autoUpdateOff,
+                checkingUpdates: t.checkingUpdates,
+                checkNow: t.checkNow,
+                aboutVersionTitle: t.aboutVersionTitle,
+                aboutVersionSub: t.aboutVersionSub,
+                githubBtn: t.githubBtn,
+                helpIssuesBtn: t.helpIssuesBtn,
+                sanchayaTitle: t.sanchayaTitle,
+                sanchayaSub: t.sanchayaSub,
+                upstreamRepoBtn: t.upstreamRepoBtn,
+                tipsTitle: t.tipsTitle,
+                tipsSub: t.tipsSub,
+              }}
+              onToggleAutoAirUpdate={(next) => {
+                setAutoAirUpdate(next);
+                localStorage.setItem("mallige_air_update", String(next));
+              }}
+              onSetUpdateStatus={setUpdateStatus}
+              onOpenExternalLink={(url) => void openExternalLink(url)}
+            />
           )}
         </section>
       ) : (
@@ -1570,12 +1369,37 @@ function App() {
                 </select>
               </label>
 
+              <div className="font-actions" role="group" aria-label="Dictation style" style={{ marginBottom: 10 }}>
+                {(["casual", "formal", "kanglish"] as AsrMode[]).map((styleMode) => (
+                  <button
+                    key={styleMode}
+                    type="button"
+                    className="quiet-action"
+                    aria-pressed={asrMode === styleMode}
+                    onClick={() => {
+                      setAsrMode(styleMode);
+                      localStorage.setItem("mallige_asr_mode", styleMode);
+                    }}
+                  >
+                    {styleMode === "casual" ? "Casual" : styleMode === "formal" ? "Formal" : "Kanglish"}
+                  </button>
+                ))}
+              </div>
+
               <div className="link-actions">
                 <button className="primary-action" type="button" onClick={() => void toggleLocalPcMic()} disabled={asrBusy || (!pcListening && !asrStatus?.asrReady)}>
                   <MalligeIcon size={16} />
                   <span>{pcListening ? t.stopVoiceTyping : t.startVoiceTyping}</span>
                 </button>
+                {canUndo && (
+                  <button className="quiet-action" type="button" onClick={() => void handleUndoDictation()} title="Undo last dictation (15s)">
+                    ↩ Undo
+                  </button>
+                )}
               </div>
+              <small style={{ display: "block", marginTop: 8, opacity: 0.72 }}>
+                Ctrl+Shift+K: Hold or Tap · Ctrl+Shift+M: Unicode / Nudi{appCtx?.processName ? ` · ${appCtx.processName}` : ""}
+              </small>
               {pcListening && (
                 <div className="test-banner" role="status">
                   <strong>{liveTranscript ? t.asrTranscribed : testVerified ? t.testVerifiedHide : t.speakTestTitle}</strong>

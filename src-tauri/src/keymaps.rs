@@ -74,7 +74,9 @@ pub fn load_all_custom_keymaps() -> Vec<CustomKeymap> {
     let mut all = Vec::new();
     let mut dirs = vec![PathBuf::from("keymaps")];
     if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
-        dirs.push(PathBuf::from(home).join(".mathadu-mallige").join("keymaps"));
+        let home_path = PathBuf::from(home);
+        dirs.push(home_path.join(".mallige").join("keymaps"));
+        dirs.push(home_path.join(".mathadu-mallige").join("keymaps"));
     }
     for dir in dirs {
         all.extend(load_custom_keymaps_from_dir(&dir));
@@ -97,7 +99,7 @@ mod tests {
 
     #[test]
     fn loads_and_applies_custom_keymap_json() {
-        let tmp = std::env::temp_dir().join("mathadu_mallige_keymap_test");
+        let tmp = std::env::temp_dir().join("mallige_keymap_test");
         let _ = fs::remove_dir_all(&tmp);
         fs::create_dir_all(&tmp).unwrap();
         fs::write(
