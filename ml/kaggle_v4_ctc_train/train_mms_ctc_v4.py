@@ -217,10 +217,15 @@ def run_worker() -> None:
     tmp_dir = Path(f"/tmp/hf_r{local_rank}")
     tmp_dir.mkdir(parents=True, exist_ok=True)
 
-    def load_shard_rows(repo_file: str, balanced: bool) -> list[tuple[np.ndarray, list[int], str]]:
+    def load_shard_rows(
+        repo_file: str,
+        balanced: bool,
+        shard_rng: random.Random | None = None,
+    ) -> list[tuple[np.ndarray, list[int], str]]:
         local_p = Path(
             hf_hub_download(REPO_ID, repo_file, repo_type="dataset", token=hf_token, local_dir=str(tmp_dir))
         )
+        r = shard_rng or random
         rows_out: list[tuple[np.ndarray, list[int], str]] = []
         try:
             pf = pq.ParquetFile(local_p)
@@ -237,7 +242,7 @@ def run_worker() -> None:
                     audio = (audio - audio.mean()) / (audio.std() + 1e-6)
                     if balanced:
                         mult = min(4.0, max(0.32, float(multipliers.get(reg, 1.0))))
-                        reps = int(mult) + (1 if random.random() < (mult - int(mult)) else 0)
+                        reps = int(mult) + (1 if r.random() < (mult - int(mult)) else 0)
                         for _ in range(reps):
                             rows_out.append((audio, ids, txt))
                     else:
@@ -246,8 +251,10 @@ def run_worker() -> None:
             local_p.unlink(missing_ok=True)
         return rows_out
 
+    cached_val_rows = load_shard_rows(VAL_SHARD_NAME, balanced=False)[:300] if rank == 0 else []
+
     def eval_val() -> tuple[float, float]:
-        val_rows = load_shard_rows(VAL_SHARD_NAME, balanced=False)[:300]
+        val_rows = cached_val_rows
         raw_model = ddp_model.module if hasattr(ddp_model, "module") else ddp_model
         raw_model.eval()
         refs, hyps = [], []
@@ -284,8 +291,9 @@ def run_worker() -> None:
                 dist.broadcast(stop_flag, src=0)
             if int(stop_flag.item()) == 1:
                 break
-            all_rows = load_shard_rows(sh, balanced=True)
-            rng.shuffle(all_rows)
+            shard_rng = random.Random(f"{epoch}:{sh}")
+            all_rows = load_shard_rows(sh, balanced=True, shard_rng=shard_rng)
+            shard_rng.shuffle(all_rows)
             n_batches = len(all_rows) // (world_size * BATCH_SIZE)
             if n_batches == 0:
                 continue
