@@ -274,6 +274,42 @@ def run_worker() -> None:
         raw_model.train()
         return jiwer.cer(refs, hyps), jiwer.wer(refs, hyps)
 
+    def augment_for_real_mic(audio: np.ndarray, np_rng: np.random.Generator) -> np.ndarray:
+        """Simulate real laptop/Bluetooth mics: 8kHz downsample, room reverb, fan noise, gain jitter."""
+        if np_rng.random() > 0.40:
+            return audio
+        x = audio.copy()
+        if np_rng.random() < 0.35 and len(x) > 32:
+            # 8 kHz Bluetooth HFP bandwidth limit
+            half = x[::2]
+            x = np.interp(np.arange(len(x)), np.arange(len(half)) * 2.0, half).astype(np.float32)
+        if np_rng.random() < 0.35:
+            # Synthetic room impulse response (60-160ms echo tail)
+            rt_samples = int(np_rng.uniform(0.06, 0.16) * SAMPLE_RATE)
+            t_rir = np.arange(rt_samples, dtype=np.float32)
+            rir = np_rng.standard_normal(rt_samples).astype(np.float32) * np.exp(-5.0 * t_rir / max(1, rt_samples))
+            rir[0] = 1.0
+            rir /= np.sqrt(np.sum(rir * rir)) + 1e-8
+            x = np.convolve(x, rir, mode="full")[: len(x)].astype(np.float32)
+        if np_rng.random() < 0.65:
+            # Fan / pink-ish + white background noise at SNR 8-20 dB
+            snr_db = float(np_rng.uniform(8.0, 20.0))
+            white = np_rng.standard_normal(len(x)).astype(np.float32)
+            # 1-pole lowpass for fan/room rumble
+            pink = np.empty_like(white)
+            acc = 0.0
+            for idx_w, w_val in enumerate(white):
+                acc = 0.92 * acc + 0.08 * float(w_val)
+                pink[idx_w] = acc
+            noise = 0.7 * pink + 0.3 * white
+            sig_rms = float(np.sqrt(np.mean(x * x)) + 1e-8)
+            noi_rms = float(np.sqrt(np.mean(noise * noise)) + 1e-8)
+            scale = sig_rms / (noi_rms * (10.0 ** (snr_db / 20.0)))
+            x = x + noise * scale
+        x = np.clip(x * float(np_rng.uniform(0.7, 1.3)), -3.0, 3.0)
+        return ((x - x.mean()) / (x.std() + 1e-6)).astype(np.float32)
+
+    np_rng = np.random.default_rng(1000 + rank)
     t0 = time.time()
     step = 0
     best_cer = 1.0
@@ -306,7 +342,8 @@ def run_worker() -> None:
                 if int(stop_step.item()) == 1:
                     break
                 batch = rows[i : i + BATCH_SIZE]
-                fe = feat_extractor([x[0] for x in batch], sampling_rate=SAMPLE_RATE, padding=True, return_tensors="pt")
+                batch_audio = [augment_for_real_mic(x[0], np_rng) for x in batch]
+                fe = feat_extractor(batch_audio, sampling_rate=SAMPLE_RATE, padding=True, return_tensors="pt")
                 inp = fe["input_features"].to(device)
                 mask = fe["attention_mask"].to(device)
                 max_l = max(len(x[1]) for x in batch)
