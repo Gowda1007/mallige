@@ -139,6 +139,7 @@ def export_and_upload(best_dir: Path, vocab: dict[str, int], summary: dict, hf_t
             "logits": {0: "batch", 1: "frames"},
         },
         opset_version=17,
+        dynamo=False,
     )
     quantize_dynamic(str(fp32_path), str(int8_path), weight_type=QuantType.QInt8)
     sess = ort.InferenceSession(str(int8_path), providers=["CPUExecutionProvider"])
@@ -379,10 +380,10 @@ def main() -> None:
     os.environ["TOKENIZERS_PARALLELISM"] = "false"
 
     # Rank-0 pre-download of base model so DDP workers don't race
-    from transformers import AutoFeatureExtractor, Wav2Vec2BertForCTC
+    from transformers import AutoFeatureExtractor, Wav2Vec2BertModel
     print(f"[main] Pre-fetching {BASE_MODEL} (MIT license)...", flush=True)
     AutoFeatureExtractor.from_pretrained(BASE_MODEL)
-    Wav2Vec2BertForCTC.from_pretrained(BASE_MODEL)
+    Wav2Vec2BertModel.from_pretrained(BASE_MODEL)
 
     import torch
     n_gpus = max(1, torch.cuda.device_count())
