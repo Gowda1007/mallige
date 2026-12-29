@@ -60,24 +60,32 @@ def _parse_jsonl(text: str) -> list[dict[str, Any]]:
     return out
 
 
-def call_openai_compat(url: str, api_key: str, model: str, prompt: str) -> list[dict[str, Any]]:
+def call_openai_compat(url: str, api_key: str, model: str, prompt: str, max_tokens: int = 2048) -> list[dict[str, Any]]:
     body = {
         "model": model,
         "temperature": 0.1,
+        "max_tokens": max_tokens,
         "messages": [{"role": "user", "content": prompt}],
     }
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {api_key}",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Mallige/1.0",
+    }
+    if "openrouter.ai" in url:
+        headers["HTTP-Referer"] = "https://github.com/Gowda1007/mallige"
+        headers["X-Title"] = "mallige"
     req = urllib.request.Request(
         url,
         data=json.dumps(body).encode("utf-8"),
-        headers={
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {api_key}",
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) MathaduMallige/1.0",
-        },
+        headers=headers,
     )
     with urllib.request.urlopen(req, timeout=90) as resp:
         data = json.loads(resp.read().decode("utf-8"))
-    text = data["choices"][0]["message"]["content"]
+    choice = data["choices"][0]
+    if choice.get("finish_reason") == "length":
+        print(f"[warn] {model} truncated output (finish_reason=length)", flush=True)
+    text = choice["message"]["content"] or ""
     return _parse_jsonl(text)
 
 
@@ -105,7 +113,7 @@ def available_providers() -> list[tuple[str, Any]]:
     if k := os.getenv("NVIDIA_API_KEY", "").strip():
         providers.append(("nvidia", lambda p, _k=k: call_openai_compat("https://integrate.api.nvidia.com/v1/chat/completions", _k, "minimaxai/minimax-m3.1-flash", p)))
     if k := os.getenv("OPENROUTER_API_KEY", "").strip():
-        providers.append(("openrouter", lambda p, _k=k: call_openai_compat("https://openrouter.ai/api/v1/chat/completions", _k, "recursive/flint-v1.1:free", p)))
+        providers.append(("openrouter", lambda p, _k=k: call_openai_compat("https://openrouter.ai/api/v1/chat/completions", _k, "google/gemma-4-26b-a4b-it:free", p)))
     if k := os.getenv("GEMINI_API_KEY", "").strip():
         providers.append(("gemini", lambda p, _k=k: call_gemini(_k, "gemini-2.0-flash", p)))
     return providers
