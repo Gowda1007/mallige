@@ -1,0 +1,15 @@
+{
+  "id": "nithyanandagowdahg/mallige-120m-eval",
+  "title": "mallige-120m-eval",
+  "code_file": "eval_and_export_120m.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "dataset_sources": [],
+  "competition_sources": [],
+  "kernel_sources": [],
+  "model_sources": []
+}

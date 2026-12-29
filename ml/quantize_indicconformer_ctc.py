@@ -18,7 +18,10 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT)
     parser.add_argument("--local-files-only", action="store_true")
+    parser.add_argument("--weight-type", choices=("qint8", "quint8"), default="qint8")
+    parser.add_argument("--no-reduce-range", action="store_true")
     args = parser.parse_args()
+    reduce_range = not args.no_reduce_range
     import os
     from dotenv import load_dotenv
     load_dotenv(ROOT / ".env")
@@ -32,6 +35,7 @@ def main() -> None:
 
     from onnxruntime.quantization import QuantType, quantize_dynamic
 
+    q_type = QuantType.QInt8 if args.weight_type == "qint8" else QuantType.QUInt8
     args.out_dir.mkdir(parents=True, exist_ok=True)
     quantized = []
     for name in ("encoder", "ctc_decoder"):
@@ -41,8 +45,9 @@ def main() -> None:
             model_input=str(source),
             model_output=str(target),
             per_channel=True,
-            weight_type=QuantType.QInt8,
-            op_types_to_quantize=["MatMul", "Gemm"],
+            reduce_range=reduce_range,
+            weight_type=q_type,
+            op_types_to_quantize=["MatMul"],
             use_external_data_format=True,
         )
         quantized.append(target.name)
@@ -69,7 +74,7 @@ def main() -> None:
     manifest = {
         "base_model": MODEL_ID,
         "decoder_type": "ctc",
-        "quantization": "dynamic per-channel int8 weights; float activations",
+        "quantization": f"dynamic per-channel {args.weight_type} MatMul-only (reduce_range={reduce_range}); float activations",
         "sample_rate": 16000,
         "n_mels": 80,
         "fft_size": 512,
