@@ -168,7 +168,12 @@ def run_worker() -> None:
     import torch.distributed as dist
     from huggingface_hub import HfApi, hf_hub_download
     from torch.nn.parallel import DistributedDataParallel as DDP
-    from transformers import AutoFeatureExtractor, Wav2Vec2BertForCTC
+    from transformers import (
+        AutoFeatureExtractor,
+        Wav2Vec2BertConfig,
+        Wav2Vec2BertForCTC,
+        get_cosine_schedule_with_warmup,
+    )
 
     local_rank = int(os.environ.get("LOCAL_RANK", "0"))
     rank = int(os.environ.get("RANK", "0"))
@@ -194,17 +199,20 @@ def run_worker() -> None:
         print(f"[worker] world_size={world_size} train_shards={len(train_shards)} vocab={len(vocab)}", flush=True)
 
     feat_extractor = AutoFeatureExtractor.from_pretrained(BASE_MODEL)
+    config = Wav2Vec2BertConfig.from_pretrained(BASE_MODEL)
+    config.num_hidden_layers = 12
+    config.vocab_size = len(vocab)
+    config.ctc_loss_reduction = "mean"
+    config.pad_token_id = 0
+    config.attention_dropout = 0.1
+    config.hidden_dropout = 0.1
+    config.feat_proj_dropout = 0.1
+    config.mask_time_prob = 0.05
+    config.layerdrop = 0.0
+    config.ctc_zero_infinity = True
     model = Wav2Vec2BertForCTC.from_pretrained(
         BASE_MODEL,
-        vocab_size=len(vocab),
-        ctc_loss_reduction="mean",
-        pad_token_id=0,
-        attention_dropout=0.1,
-        hidden_dropout=0.1,
-        feat_proj_dropout=0.1,
-        mask_time_prob=0.05,
-        layerdrop=0.0,
-        ctc_zero_infinity=True,
+        config=config,
         ignore_mismatched_sizes=True,
     )
     model.gradient_checkpointing_enable()
@@ -212,6 +220,9 @@ def run_worker() -> None:
     ddp_model = DDP(model, device_ids=[local_rank], find_unused_parameters=True) if world_size > 1 else model
 
     optimizer = torch.optim.AdamW(ddp_model.parameters(), lr=LR, weight_decay=0.01)
+    scheduler = get_cosine_schedule_with_warmup(
+        optimizer, num_warmup_steps=500, num_training_steps=12000
+    )
     scaler = torch.amp.GradScaler("cuda")
     best_dir = WORK_DIR / "best_ckpt"
     best_dir.mkdir(parents=True, exist_ok=True)
@@ -360,6 +371,7 @@ def run_worker() -> None:
                     torch.nn.utils.clip_grad_norm_(ddp_model.parameters(), 1.0)
                     scaler.step(optimizer)
                     scaler.update()
+                    scheduler.step()
                     optimizer.zero_grad(set_to_none=True)
 
                 step += 1
@@ -384,6 +396,7 @@ def run_worker() -> None:
             raw_model.save_pretrained(best_dir)
         summary = {
             "base_model": BASE_MODEL,
+            "num_hidden_layers": 12,
             "dataset": f"{REPO_ID}/{DATA_PREFIX}",
             "epochs": epoch,
             "steps": step,
