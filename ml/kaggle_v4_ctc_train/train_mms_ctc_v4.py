@@ -203,13 +203,13 @@ def run_worker() -> None:
         hidden_dropout=0.1,
         feat_proj_dropout=0.1,
         mask_time_prob=0.05,
-        layerdrop=0.05,
+        layerdrop=0.0,
         ctc_zero_infinity=True,
         ignore_mismatched_sizes=True,
     )
     model.gradient_checkpointing_enable()
     model.to(device)
-    ddp_model = DDP(model, device_ids=[local_rank], find_unused_parameters=False) if world_size > 1 else model
+    ddp_model = DDP(model, device_ids=[local_rank], find_unused_parameters=True) if world_size > 1 else model
 
     optimizer = torch.optim.AdamW(ddp_model.parameters(), lr=LR, weight_decay=0.01)
     scaler = torch.amp.GradScaler("cuda")
