@@ -82,8 +82,9 @@ def main() -> None:
     from huggingface_hub import HfApi, hf_hub_download
     from onnxruntime.quantization import QuantType, quantize_dynamic
 
-    hf_token = get_secret("HF_TOKEN_II") or get_secret("HF_TOKEN")
-    nemo_path = hf_hub_download(MODEL_REPO, NEMO_FILE, token=hf_token or None)
+    hf_read_token = get_secret("HF_TOKEN") or get_secret("HF_TOKEN_II")
+    hf_data_token = get_secret("HF_TOKEN_II") or get_secret("HF_TOKEN")
+    nemo_path = hf_hub_download(MODEL_REPO, NEMO_FILE, token=hf_read_token or None)
     device = "cuda" if torch.cuda.is_available() else "cpu"
     print(f"[load] Loading {NEMO_FILE} on {device}...", flush=True)
     model = nemo_asr.models.EncDecHybridRNNTCTCBPEModel.restore_from(nemo_path, map_location=device)
@@ -95,7 +96,7 @@ def main() -> None:
     print(f"[cfg] vocab={len(vocab)} blank_id={blank_id} pre={pre_cfg}", flush=True)
 
     # Load 250 validation clips
-    val_parquet = hf_hub_download(DATA_REPO, VAL_SHARD, repo_type="dataset", token=hf_token)
+    val_parquet = hf_hub_download(DATA_REPO, VAL_SHARD, repo_type="dataset", token=hf_data_token)
     pf = pq.ParquetFile(val_parquet)
     clips: list[tuple[np.ndarray, str]] = []
     for batch in pf.iter_batches(batch_size=256, columns=["wav_bytes", "text"]):
@@ -224,8 +225,8 @@ def main() -> None:
         encoding="utf-8",
     )
 
-    if hf_token:
-        api = HfApi(token=hf_token)
+    if hf_data_token:
+        api = HfApi(token=hf_data_token)
         for fname in ("encoder_int8.onnx", "ctc_decoder_int8.onnx", "vocab.json", "model_manifest.json", "eval_report.json"):
             api.upload_file(path_or_fileobj=str(export_dir / fname), path_in_repo=f"{HF_OUT_PREFIX}/{fname}",
                             repo_id=DATA_REPO, repo_type="dataset")

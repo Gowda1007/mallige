@@ -113,7 +113,7 @@ def available_providers() -> list[tuple[str, Any]]:
     if k := os.getenv("NVIDIA_API_KEY", "").strip():
         providers.append(("nvidia", lambda p, _k=k: call_openai_compat("https://integrate.api.nvidia.com/v1/chat/completions", _k, "minimaxai/minimax-m3.1-flash", p)))
     if k := os.getenv("OPENROUTER_API_KEY", "").strip():
-        providers.append(("openrouter", lambda p, _k=k: call_openai_compat("https://openrouter.ai/api/v1/chat/completions", _k, "google/gemma-4-26b-a4b-it:free", p)))
+        providers.append(("openrouter", lambda p, _k=k: call_openai_compat("https://openrouter.ai/api/v1/chat/completions", _k, "openrouter/free", p)))
     if k := os.getenv("GEMINI_API_KEY", "").strip():
         providers.append(("gemini", lambda p, _k=k: call_gemini(_k, "gemini-2.0-flash", p)))
     return providers
