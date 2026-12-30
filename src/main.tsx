@@ -31,6 +31,8 @@ import type {
 } from "./types/app";
 import "./style.css";
 
+const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
 interface FontInstallResult {
   installedFiles: string[];
   targetDir: string;
@@ -434,7 +436,7 @@ function App() {
   };
 
   useEffect(() => {
-    if (!autoAirUpdate || !navigator.onLine) return;
+    if (!IS_TAURI || !autoAirUpdate || !navigator.onLine) return;
     const timer = window.setTimeout(() => {
       void invoke<string>("check_for_app_update")
         .then((msg) => {
@@ -505,7 +507,7 @@ function App() {
   }, [uiLangPref, resolvedLang, fontReport, autoInstalledKnFont, fontBusy]);
 
   useEffect(() => {
-    if (!autoAirUpdate || !navigator.onLine) return;
+    if (!IS_TAURI || !autoAirUpdate || !navigator.onLine) return;
     const timer = window.setTimeout(() => {
       void invoke<string>("check_for_app_update")
         .then((msg) => {
@@ -517,11 +519,13 @@ function App() {
   }, [autoAirUpdate]);
 
   useEffect(() => {
+    if (!IS_TAURI) return;
     void invoke<TypingLayout>("get_typing_layout").then(setTypingLayout).catch(() => {});
     void invoke<ActiveAppContext>("get_active_app_context").then(setAppCtx).catch(() => {});
   }, []);
 
   useEffect(() => {
+    if (!IS_TAURI) return;
     const unlisten = listen<{ chunk: string; full: string }>("pc_live_transcript", (event) => {
       setLiveTranscript(event.payload.full);
       setPcMicStatus(`${t.asrTranscribed} ${event.payload.full}`);
@@ -532,6 +536,7 @@ function App() {
   }, [t.asrTranscribed]);
 
   useEffect(() => {
+    if (!IS_TAURI) return;
     const unlisten = listen<[string, string]>("quick_test", (event) => {
       setTypingPulse(true);
       window.setTimeout(() => setTypingPulse(false), 450);
@@ -547,23 +552,7 @@ function App() {
   }, [view, compact]);
 
   useEffect(() => {
-    if (!autoAirUpdate || !navigator.onLine) return;
-    const timer = window.setTimeout(() => {
-      void invoke<string>("check_for_app_update")
-        .then((msg) => {
-          if (msg.includes("Update available")) setUpdateStatus(msg);
-        })
-        .catch(() => {});
-    }, 8000);
-    return () => window.clearTimeout(timer);
-  }, [autoAirUpdate]);
-
-  useEffect(() => {
-    void invoke<TypingLayout>("get_typing_layout").then(setTypingLayout).catch(() => {});
-    void invoke<ActiveAppContext>("get_active_app_context").then(setAppCtx).catch(() => {});
-  }, []);
-
-  useEffect(() => {
+    if (!IS_TAURI) return;
     void refresh();
     void refreshAsrStatus();
     const detectNativeMic = () => {
