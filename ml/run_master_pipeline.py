@@ -14,12 +14,18 @@ Chains:
 from __future__ import annotations
 
 import argparse
+import os
 import subprocess
 import sys
 from pathlib import Path
 
 ML_DIR = Path(__file__).resolve().parent
 PY = sys.executable
+
+# Enforce healthy CPU/RAM thread caps across all child ASR processes
+os.environ.setdefault("OMP_NUM_THREADS", "4")
+os.environ.setdefault("MKL_NUM_THREADS", "4")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "4")
 
 
 def step(cmd: list[str]) -> None:
@@ -40,6 +46,7 @@ def main() -> None:
 
     v2 = str(ML_DIR / "build_gold_benchmark_v2.py")
     loc = str(ML_DIR / "local_ctc_fts_rescue.py")
+    adv = str(ML_DIR / "advanced_rescue_upgrades.py")
 
     if not args.skip_ingest:
         step([PY, v2, "ingest-existing"])
@@ -49,6 +56,7 @@ def main() -> None:
     step([PY, loc, "build-fts"])
     step([PY, loc, "rescue-ctc", "--batch-size", str(args.ctc_batch)])
     step([PY, loc, "rescue-triple", "--batch-size", str(args.whisper_batch)])
+    step([PY, adv, "rover-merge", "--min-agreement", "0.70"])
     step([PY, loc, "export-shards"])
     step([PY, v2, "export"])
     print("\nMaster pipeline cycle complete.", flush=True)
