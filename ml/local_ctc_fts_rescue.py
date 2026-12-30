@@ -108,8 +108,29 @@ class IndicConformerCTC:
         return "".join(pieces).replace("▁", " ").strip()
 
 
-def cmd_rescue(db_path: Path, batch_size: int) -> None:
+def fts_word_exists(fts_conn: sqlite3.Connection, word: str) -> bool:
+    if len(word) < 3:
+        return True
+    row = fts_conn.execute("SELECT 1 FROM vocab WHERE word = ? LIMIT 1", (word,)).fetchone()
+    return row is not None
+
+
+def harvest_kanglish_pairs(raw_tokens: list[str], tiny_tokens: list[str], out_map: dict[str, int]) -> None:
+    """Detect aligned English<->Kannada script equivalents when token counts match."""
+    if len(raw_tokens) != len(tiny_tokens):
+        return
+    for r_tok, t_tok in zip(raw_tokens, tiny_tokens):
+        if r_tok.isascii() and r_tok.isalpha() and not t_tok.isascii():
+            key = f"{t_tok} -> {r_tok.lower()}"
+            out_map[key] = out_map.get(key, 0) + 1
+        elif t_tok.isascii() and t_tok.isalpha() and not r_tok.isascii():
+            key = f"{r_tok} -> {t_tok.lower()}"
+            out_map[key] = out_map.get(key, 0) + 1
+
+
+def cmd_rescue(db_path: Path, fts_db: Path, batch_size: int) -> None:
     conn = sqlite3.connect(str(db_path))
+    fts_conn = sqlite3.connect(str(fts_db)) if fts_db.exists() else None
     cols = {r[1] for r in conn.execute("PRAGMA table_info(clips)").fetchall()}
     if "hyp_ctc_600m" not in cols:
         conn.execute("ALTER TABLE clips ADD COLUMN hyp_ctc_600m TEXT DEFAULT ''")
@@ -126,11 +147,14 @@ def cmd_rescue(db_path: Path, batch_size: int) -> None:
     _, en_to_kn = load_kanglish_maps()
     asr = IndicConformerCTC()
     rescued = 0
+    discovered_kanglish: dict[str, int] = {}
+
     for i, (clip_id, wav_path, raw_ref, norm_ref, hyp_tiny) in enumerate(rows, 1):
         hyp_ctc = asr.transcribe(wav_path)
         ctc_kn = normalize_with_kanglish(hyp_ctc, en_to_kn)
         tiny_kn = normalize_with_kanglish(hyp_tiny, en_to_kn)
         raw_kn = normalize_with_kanglish(raw_ref, en_to_kn)
+        harvest_kanglish_pairs(raw_ref.split(), hyp_tiny.split(), discovered_kanglish)
 
         cer_dual = char_error_rate(ctc_kn, tiny_kn) if (ctc_kn and tiny_kn) else 1.0
         cer_ctc_raw = char_error_rate(raw_kn, ctc_kn) if (raw_kn and ctc_kn) else 1.0
@@ -141,9 +165,14 @@ def cmd_rescue(db_path: Path, batch_size: int) -> None:
                 (hyp_ctc, raw_kn, f"auto_600m_raw_cer_{cer_ctc_raw:.3f}", time.time(), clip_id),
             )
             rescued += 1
-        elif cer_dual <= 0.12:
-            # Two independent local ASR models agree on what was spoken
-            chosen = tiny_kn if len(tiny_kn) >= len(ctc_kn) else ctc_kn
+        elif cer_dual <= 0.14:
+            # Prefer whichever candidate has higher FTS5 lexicon hit ratio
+            if fts_conn:
+                t_hits = sum(1 for w in tiny_kn.split() if fts_word_exists(fts_conn, w))
+                c_hits = sum(1 for w in ctc_kn.split() if fts_word_exists(fts_conn, w))
+                chosen = tiny_kn if t_hits >= c_hits else ctc_kn
+            else:
+                chosen = tiny_kn if len(tiny_kn) >= len(ctc_kn) else ctc_kn
             conn.execute(
                 "UPDATE clips SET hyp_ctc_600m=?, status='GOLD', gold_ref=?, llm_provider='local_dual_asr', llm_reason=?, updated_at=? WHERE clip_id=?",
                 (hyp_ctc, chosen, f"auto_dual_asr_cer_{cer_dual:.3f}", time.time(), clip_id),
@@ -157,7 +186,38 @@ def cmd_rescue(db_path: Path, batch_size: int) -> None:
         if i % 25 == 0:
             conn.commit()
     conn.commit()
-    print(f"Local 600M CTC processed {len(rows)} clips -> auto-rescued {rescued} GOLD clips (0 API calls).")
+    if discovered_kanglish:
+        out_k = db_path.parent / "discovered_kanglish.json"
+        out_k.write_text(json.dumps(discovered_kanglish, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"Local 600M CTC + FTS5 processed {len(rows)} clips -> auto-rescued {rescued} GOLD clips (0 API calls), harvested {len(discovered_kanglish)} Kanglish pairs.")
+
+
+def cmd_export_shards(db_path: Path, out_dir: Path) -> None:
+    """Export dialect-class JSONL shards split cleanly into train vs bench."""
+    from build_gold_benchmark_v2 import classify_dialect_tag
+
+    conn = sqlite3.connect(str(db_path))
+    shard_dir = out_dir / "dialect_shards"
+    shard_dir.mkdir(parents=True, exist_ok=True)
+
+    rows = conn.execute(
+        "SELECT clip_id, source, split, district, duration_sec, wav_path, gold_ref FROM clips WHERE status='GOLD' AND gold_ref != ''"
+    ).fetchall()
+    buckets: dict[str, list[dict]] = {}
+    for cid, src, sp, dist, dur, wp, gref in rows:
+        tag = classify_dialect_tag(gref) if dist == "Pan-Karnataka-YT" else dist
+        kind = "train" if str(sp).startswith("train_") else "bench"
+        key = f"{kind}_{tag}".replace(" ", "_")
+        buckets.setdefault(key, []).append({
+            "clip_id": cid, "source": src, "split": sp, "dialect_class": tag,
+            "duration_sec": dur, "wav_path": wp, "ref": gref,
+        })
+    for key, items in sorted(buckets.items()):
+        p = shard_dir / f"{key}.jsonl"
+        with p.open("w", encoding="utf-8") as f:
+            for it in items:
+                f.write(json.dumps(it, ensure_ascii=False) + "\n")
+    print(f"Exported {len(rows)} GOLD clips across {len(buckets)} dialect-class shards -> {shard_dir}")
 
 
 def main() -> None:
@@ -168,12 +228,16 @@ def main() -> None:
     sub.add_parser("build-fts")
     s2 = sub.add_parser("rescue-ctc")
     s2.add_argument("--batch-size", type=int, default=400)
+    s3 = sub.add_parser("export-shards")
+    s3.add_argument("--out-dir", type=Path, default=DEFAULT_DB.parent)
     args = p.parse_args()
 
     if args.cmd == "build-fts":
         build_fts_index(args.fts_db)
     elif args.cmd == "rescue-ctc":
-        cmd_rescue(args.db, args.batch_size)
+        cmd_rescue(args.db, args.fts_db, args.batch_size)
+    elif args.cmd == "export-shards":
+        cmd_export_shards(args.db, args.out_dir)
 
 
 if __name__ == "__main__":
