@@ -149,11 +149,15 @@ def build_yodas3_cuts(out_cuts: Path, max_clips: int = 1200) -> None:
                         if r.returncode != 0 or not wav_path.exists():
                             continue
                         rec = Recording.from_file(wav_path, recording_id=cid)
-                        sup = SupervisionSegment(
-                            id=cid, recording_id=cid, start=0.0, duration=rec.duration,
-                            channel=0, text=txt, language="kn",
-                        )
-                        cuts.append(MonoCut(id=cid, start=0.0, duration=rec.duration, channel=0, recording=rec, supervisions=[sup]))
+                        cut = rec.to_cut()
+                        cut.id = cid
+                        cut.supervisions = [
+                            SupervisionSegment(
+                                id=cid, recording_id=cid, start=0.0, duration=cut.duration,
+                                channel=0, text=txt, language="kn",
+                            )
+                        ]
+                        cuts.append(cut)
                     src_file.unlink(missing_ok=True)
     shutil.rmtree(tmp_dir, ignore_errors=True)
     CutSet.from_cuts(cuts).to_file(out_cuts)
@@ -178,7 +182,7 @@ def main() -> None:
 
     mix_json = data_dir / "mix.json"
     mix_json.write_text(
-        json.dumps([{"manifest": str(train_cuts), "lang": "kn", "weight": 1.0}], indent=2),
+        json.dumps({str(train_cuts.resolve()): 1.0}, indent=2) + "\n",
         encoding="utf-8",
     )
 
