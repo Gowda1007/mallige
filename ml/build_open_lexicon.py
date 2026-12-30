@@ -30,8 +30,8 @@ def fetch_alar_entries(url: str = ALAR_URL) -> list[str]:
     words: list[str] = []
     for line in raw.splitlines():
         s = line.strip()
-        if s.startswith("head:"):
-            val = s.split(":", 1)[1].strip().strip('"').strip("'")
+        if line.startswith("  entry:"):
+            val = line.split(":", 1)[1].strip().strip('"').strip("'")
             val = unicodedata.normalize("NFC", val)
             if is_kannada_word(val):
                 words.append(val)
