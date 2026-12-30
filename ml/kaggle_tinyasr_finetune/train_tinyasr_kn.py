@@ -63,7 +63,7 @@ def install_deps() -> Path:
     if not icefall_dir.exists():
         run(["git", "clone", "--depth", "1", "https://github.com/k2-fsa/icefall.git", str(icefall_dir)])
         run(["pip", "install", "-q", "-e", str(icefall_dir), "--no-deps"])
-    run(["python3", "-c", "import _k2, kaldialign, lhotse, icefall; print('All training imports OK')"])
+    run(["python3", "-c", "import torch, k2, kaldialign, lhotse, icefall; print('All training imports OK:', torch.__version__, 'cuda:', torch.cuda.is_available())"])
     return icefall_dir
 
 
