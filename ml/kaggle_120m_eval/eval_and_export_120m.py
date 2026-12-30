@@ -70,6 +70,19 @@ def decode_ctc_ids(ids: list[int], vocab: list[str], blank_id: int) -> str:
 
 def main() -> None:
     WORK_DIR.mkdir(parents=True, exist_ok=True)
+    hf_read_token = get_secret("HF_TOKEN") or get_secret("HF_TOKEN_II")
+    hf_data_token = get_secret("HF_TOKEN_II") or get_secret("HF_TOKEN")
+
+    # Fast 2-second check before spending minutes installing NeMo
+    from huggingface_hub import HfApi, hf_hub_download
+    try:
+        HfApi(token=hf_read_token or None).model_info(MODEL_REPO)
+    except Exception as e:
+        raise SystemExit(
+            f"[precheck] Cannot access {MODEL_REPO}: {e}\n"
+            "Ensure you clicked Agree on HuggingFace AND ticked HF_TOKEN in Kaggle Add-ons -> Secrets."
+        )
+
     ensure_deps()
 
     import jiwer
@@ -79,18 +92,18 @@ def main() -> None:
     import pyarrow.parquet as pq
     import soundfile as sf
     import torch
-    from huggingface_hub import HfApi, hf_hub_download
     from onnxruntime.quantization import QuantType, quantize_dynamic
 
-    hf_read_token = get_secret("HF_TOKEN") or get_secret("HF_TOKEN_II")
-    hf_data_token = get_secret("HF_TOKEN_II") or get_secret("HF_TOKEN")
     nemo_path = hf_hub_download(MODEL_REPO, NEMO_FILE, token=hf_read_token or None)
     device = "cuda" if torch.cuda.is_available() else "cpu"
     print(f"[load] Loading {NEMO_FILE} on {device}...", flush=True)
     model = nemo_asr.models.EncDecHybridRNNTCTCBPEModel.restore_from(nemo_path, map_location=device)
     model.eval()
 
-    vocab = list(model.decoder.vocabulary)
+    ctc_head = getattr(model, "ctc_decoder", None) or getattr(getattr(model, "aux_ctc", None), "decoder", None)
+    if ctc_head is None:
+        raise RuntimeError("Could not locate CTC decoder head (model.ctc_decoder / model.aux_ctc.decoder).")
+    vocab = list(getattr(ctc_head, "vocabulary", None) or model.decoder.vocabulary)
     blank_id = len(vocab)
     pre_cfg = dict(model.cfg.preprocessor)
     print(f"[cfg] vocab={len(vocab)} blank_id={blank_id} pre={pre_cfg}", flush=True)
@@ -123,10 +136,18 @@ def main() -> None:
         wav_paths.append(str(p))
         refs.append(txt)
 
-    model.change_decoding_strategy(decoder_type="ctc")
-    ctc_hyps = [h.text if hasattr(h, "text") else str(h) for h in model.transcribe(wav_paths, batch_size=16)]
-    model.change_decoding_strategy(decoder_type="rnnt")
-    rnnt_hyps = [h.text if hasattr(h, "text") else str(h) for h in model.transcribe(wav_paths, batch_size=16)]
+    def run_transcribe(dec_type: str) -> list[str]:
+        try:
+            model.change_decoding_strategy(decoder_type=dec_type)
+        except Exception:
+            model.cur_decoder = dec_type
+        raw = model.transcribe(wav_paths, batch_size=16)
+        if isinstance(raw, tuple):
+            raw = raw[0]
+        return [h.text if hasattr(h, "text") else str(h) for h in raw]
+
+    ctc_hyps = run_transcribe("ctc")
+    rnnt_hyps = run_transcribe("rnnt")
 
     ctc_cer, ctc_wer = jiwer.cer(refs, ctc_hyps), jiwer.wer(refs, ctc_hyps)
     rnnt_cer, rnnt_wer = jiwer.cer(refs, rnnt_hyps), jiwer.wer(refs, rnnt_hyps)
@@ -159,7 +180,7 @@ def main() -> None:
     )
     dummy_enc = torch.randn(1, int(model.encoder._feat_out), 50, dtype=torch.float32)
     torch.onnx.export(
-        model.ctc_decoder,
+        ctc_head,
         (dummy_enc,),
         str(ctc_fp32),
         input_names=["encoder_output"],
@@ -184,9 +205,14 @@ def main() -> None:
             sig = torch.from_numpy(audio).unsqueeze(0)
             sig_len = torch.tensor([len(audio)], dtype=torch.int64)
             mel, mel_len = model.preprocessor(input_signal=sig, length=sig_len)
-            enc_out, _ = sess_enc.run(None, {"audio_signal": mel.numpy(), "length": mel_len.numpy()})
-            logits = sess_ctc.run(None, {"encoder_output": enc_out})[0]
-            pred_ids = np.argmax(logits[0], axis=-1).tolist()
+            enc_out, _ = sess_enc.run(
+                None,
+                {"audio_signal": mel.detach().contiguous().numpy(), "length": mel_len.detach().contiguous().numpy()},
+            )
+            logits = sess_ctc.run(None, {"encoder_output": enc_out})[0][0]
+            if logits.shape[-1] != len(vocab) + 1 and logits.shape[0] == len(vocab) + 1:
+                logits = logits.T
+            pred_ids = np.argmax(logits, axis=-1).tolist()
             int8_hyps.append(decode_ctc_ids(pred_ids, vocab, blank_id))
 
     int8_cer, int8_wer = jiwer.cer(refs, int8_hyps), jiwer.wer(refs, int8_hyps)
@@ -227,9 +253,10 @@ def main() -> None:
 
     if hf_data_token:
         api = HfApi(token=hf_data_token)
-        for fname in ("encoder_int8.onnx", "ctc_decoder_int8.onnx", "vocab.json", "model_manifest.json", "eval_report.json"):
-            api.upload_file(path_or_fileobj=str(export_dir / fname), path_in_repo=f"{HF_OUT_PREFIX}/{fname}",
-                            repo_id=DATA_REPO, repo_type="dataset")
+        for p in sorted(export_dir.iterdir()):
+            if p.is_file() and (p.name.endswith("_int8.onnx") or p.name.endswith("_int8.onnx.data") or p.name in ("vocab.json", "model_manifest.json", "eval_report.json")):
+                api.upload_file(path_or_fileobj=str(p), path_in_repo=f"{HF_OUT_PREFIX}/{p.name}",
+                                repo_id=DATA_REPO, repo_type="dataset")
         print(f"[upload] Uploaded {HF_OUT_PREFIX} to {DATA_REPO}", flush=True)
 
 
