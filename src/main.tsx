@@ -522,6 +522,14 @@ function App() {
   }, [autoAirUpdate]);
 
   useEffect(() => {
+    if (!IS_TAURI || pcListening || asrBusy) return;
+    const timer = window.setTimeout(() => {
+      void invoke<boolean>("unload_asr_model").catch(() => {});
+    }, 5 * 60 * 1000);
+    return () => window.clearTimeout(timer);
+  }, [pcListening, asrBusy, liveTranscript]);
+
+  useEffect(() => {
     if (!IS_TAURI) return;
     void invoke<TypingLayout>("get_typing_layout").then(setTypingLayout).catch(() => {});
     void invoke<ActiveAppContext>("get_active_app_context").then(setAppCtx).catch(() => {});
@@ -1230,6 +1238,8 @@ function App() {
                   <small>{convDetected ? `${convDetected}` : t.converterSub}</small>
                   <div className="fonts-toolbar" style={{ marginTop: 8 }}>
                     <input
+                      id="converter-text-input"
+                      name="converter-text-input"
                       type="text"
                       value={convInput}
                       onChange={(e) => setConvInput(e.target.value)}
@@ -1342,6 +1352,8 @@ function App() {
               <label className="lan-picker">
                 <span>{t.fontOutput}</span>
                 <select
+                  id="font-output-select-main"
+                  name="font-output-select-main"
                   aria-label="Output font or Unicode"
                   value={mode === "unicode" ? "__unicode__" : (info?.legacyFont || "nudi")}
                   onChange={(e) => {
@@ -1443,6 +1455,8 @@ function App() {
                 <label className="lan-picker">
                   <span>Font / Output</span>
                   <select
+                    id="font-output-select-phone"
+                    name="font-output-select-phone"
                     aria-label="Output font or Unicode"
                     value={mode === "unicode" ? "__unicode__" : (info?.legacyFont || "nudi")}
                     onChange={(e) => {
