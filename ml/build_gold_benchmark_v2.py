@@ -38,8 +38,6 @@ _UNITS_MAP = {
     "ಕೆ ಜಿ": "ಕೆಜಿ",
     "ಕೆ.ಜಿ": "ಕೆಜಿ",
     "kg": "ಕೆಜಿ",
-    "ಜಿ": "ಗ್ರಾಂ",
-    "ಲೀ": "ಲೀಟರ್",
 }
 _NUM_MAP = {
     "0": "ಸೊನ್ನೆ", "1": "ಒಂದು", "2": "ಎರಡು", "3": "ಮೂರು", "4": "ನಾಲ್ಕು",
@@ -73,13 +71,32 @@ def load_dotenv(env_path: Path = ROOT / ".env") -> None:
 
 def eval_normalize_kn(text: str) -> str:
     """Normalize Kannada text for fair spoken-form WER/CER comparison."""
-    s = (text or "").replace("\u200c", "").replace("\u200d", "").strip()
+    s = (text or "").replace("\u200c", "").replace("\u200d", "").replace(">>", " ").strip()
     # Strip punctuation except '.' or ':' between digits (e.g. 12.8, 8:30)
     s = re.sub(r"(?<!\d)[.,?!:;\"'()\[\]—\-]+|[.,?!:;\"'()\[\]—\-]+(?!\d)", " ", s)
     for k, v in _UNITS_MAP.items():
-        s = re.sub(rf"\b{re.escape(k)}\b", v, s, flags=re.IGNORECASE)
+        s = re.sub(rf"(?<!\S){re.escape(k)}(?!\S)", v, s, flags=re.IGNORECASE)
     tokens = [_NUM_MAP.get(tok, tok) for tok in s.split()]
     return re.sub(r"\s+", " ", " ".join(tokens)).strip()
+
+
+_DIALECT_RULES: list[tuple[str, tuple[str, ...]]] = [
+    ("Uttara_Karnataka", ("ಐತಿ", "ಬ್ಯಾರೆ", "ಉಳ್ಳಾಗಡ್ಡೆ", "ಮನ್ಯಾಗ", "ಹೌದಲ್ರಿ", "ಅಲ್ರಿ", "ಬರ್ತದ", "ಹೋಗ್ತದ", "ನ್ಯಾಗ", "ಒಳಗ")),
+    ("Kalyana_Karnataka", ("ಹೌದಿಲ್ಲ", "ಇಲ್ಲರಿ", "ಬರ್ರಿ", "ಹೋಗ್ರಿ", "ಏನ್ರಿ", "ಮಾಡ್ರಿ")),
+    ("Karavali_Malnad", ("ಮಾರಾಯ್ರೆ", "ಮಾರಾಯ", "ಎಂತದು", "ಎಂತಾ", "ಬಪ್ಪ", "ಹೋಪ", "ಅತ್ತೆ")),
+    ("Old_Mysuru", ("ಕಣ್ರಿ", "ಅಯ್ತದೆ", "ಬತ್ತೀನಿ", "ಹೋಗ್ತೀನಿ", "ತಗೋ", "ಏನಪ್ಪ", "ಮಾಡ್ತೀನಿ")),
+    ("Urban_Kanglish", ("ಸರ್", "ಮೇಡಮ್", "ಫೋನ್", "ಆಫೀಸ್", "ರೋಡ್", "ಟೈಮ್", "ವಿಡಿಯೋ", "ಚಾನೆಲ್", "ಲೈಕ್", "ಶೇರ್")),
+]
+
+
+def classify_dialect_tag(text: str) -> str:
+    """Assign a dialect-class shard tag using lexical regional markers."""
+    for region, markers in _DIALECT_RULES:
+        if any(m in text for m in markers):
+            return region
+    if re.search(r"[A-Za-z]", text):
+        return "Urban_Kanglish"
+    return "Pan-Karnataka-YT"
 
 
 def char_error_rate(ref: str, hyp: str) -> float:
@@ -196,16 +213,27 @@ def cmd_pull_yodas3(conn: sqlite3.Connection, out_dir: Path, limit: int) -> None
                     segs = meta.get("transcript") or []
                     chosen = []
                     prev_end = -1
-                    for seg in segs:
-                        st = int(seg.get("start") or 0)
-                        dur_ms = int(seg.get("duration") or 0)
-                        txt = (seg.get("text") or "").strip()
-                        if st < prev_end or dur_ms < 2000 or dur_ms > 12000:
+                    for seg_idx, seg in enumerate(segs):
+                        st_base = int(seg.get("start") or 0)
+                        txt = (seg.get("text") or "").replace(">>", " ").strip()
+                        words = seg.get("words") or []
+                        if words:
+                            st = max(0, st_base + int(words[0].get("t") or 0) - 100)
+                            end = st_base + int(words[-1].get("t") or 0) + 550
+                            if seg_idx + 1 < len(segs):
+                                nxt_st = int(segs[seg_idx + 1].get("start") or end)
+                                if nxt_st > st + 1500:
+                                    end = min(end, nxt_st + 150)
+                            dur_ms = end - st
+                        else:
+                            st = st_base
+                            dur_ms = int(seg.get("duration") or 0)
+                        if st < prev_end or dur_ms < 1800 or dur_ms > 12000:
                             continue
                         if len(txt) < 8 or not re.search(r"[\u0C80-\u0CFF]", txt):
                             continue
                         chosen.append((st / 1000.0, dur_ms / 1000.0, txt))
-                        prev_end = st + dur_ms + 300
+                        prev_end = st + dur_ms + 150
                         if len(chosen) >= 8:  # cap per video for speaker diversity
                             break
                     if not chosen:
@@ -217,21 +245,21 @@ def cmd_pull_yodas3(conn: sqlite3.Connection, out_dir: Path, limit: int) -> None
                             break
                         clip_id = f"yodas3_kn_{stem[:12]}_{seg_i:02d}"
                         wav_path = wav_dir / f"{clip_id}.wav"
-                        if not wav_path.exists():
-                            r = subprocess.run(
-                                [ffmpeg, "-y", "-loglevel", "error", "-ss", f"{st_s:.3f}", "-t", f"{dur_s:.3f}",
-                                 "-i", str(src_file), "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(wav_path)],
-                                capture_output=True,
-                            )
-                            if r.returncode != 0 or not wav_path.exists():
-                                continue
+                        r = subprocess.run(
+                            [ffmpeg, "-y", "-loglevel", "error", "-ss", f"{st_s:.3f}", "-t", f"{dur_s:.3f}",
+                             "-i", str(src_file), "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(wav_path)],
+                            capture_output=True,
+                        )
+                        if r.returncode != 0 or not wav_path.exists():
+                            continue
+                        dialect_tag = classify_dialect_tag(txt)
                         conn.execute(
                             """
                             INSERT OR IGNORE INTO clips
                             (clip_id, source, split, district, duration_sec, wav_path, raw_ref, norm_ref, status, updated_at)
-                            VALUES (?, 'yodas3', 'unseen_yodas3_kn', 'Pan-Karnataka-YT', ?, ?, ?, ?, 'PENDING', ?)
+                            VALUES (?, 'yodas3', 'unseen_yodas3_kn', ?, ?, ?, ?, ?, 'PENDING', ?)
                             """,
-                            (clip_id, dur_s, str(wav_path), txt, eval_normalize_kn(txt), time.time()),
+                            (clip_id, dialect_tag, dur_s, str(wav_path), txt, eval_normalize_kn(txt), time.time()),
                         )
                         added += 1
                     conn.commit()

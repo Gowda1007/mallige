@@ -113,16 +113,28 @@ def build_yodas3_cuts(out_cuts: Path, max_clips: int = 1200) -> None:
                         continue
                     src_file = tmp_dir / Path(member.name).name
                     src_file.write_bytes(tf.extractfile(member).read())
+                    segs = meta.get("transcript") or []
                     prev_end = -1
-                    for seg_i, seg in enumerate(meta.get("transcript") or []):
+                    for seg_i, seg in enumerate(segs):
                         if len(cuts) >= max_clips:
                             break
-                        st = int(seg.get("start") or 0)
-                        dur_ms = int(seg.get("duration") or 0)
-                        txt = (seg.get("text") or "").strip()
+                        st_base = int(seg.get("start") or 0)
+                        txt = (seg.get("text") or "").replace(">>", " ").strip()
+                        words = seg.get("words") or []
+                        if words:
+                            st = max(0, st_base + int(words[0].get("t") or 0) - 100)
+                            end = st_base + int(words[-1].get("t") or 0) + 550
+                            if seg_i + 1 < len(segs):
+                                nxt_st = int(segs[seg_i + 1].get("start") or end)
+                                if nxt_st > st + 1500:
+                                    end = min(end, nxt_st + 150)
+                            dur_ms = end - st
+                        else:
+                            st = st_base
+                            dur_ms = int(seg.get("duration") or 0)
                         if st < prev_end or dur_ms < 1800 or dur_ms > 12000 or len(txt) < 6:
                             continue
-                        prev_end = st + dur_ms + 250
+                        prev_end = st + dur_ms + 150
                         cid = f"yodas3_kn_{stem[:12]}_{seg_i:02d}"
                         wav_path = wav_dir / f"{cid}.wav"
                         r = subprocess.run(
