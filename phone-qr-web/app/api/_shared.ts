@@ -20,7 +20,7 @@ export function getRedis(): Redis | null {
   }
   redisClient = new Redis(url, {
     maxRetriesPerRequest: 2,
-    enableOfflineQueue: false,
+    connectTimeout: 5_000,
     retryStrategy: (attempt) => Math.min(attempt * 200, 2_000),
   });
   redisClient.on("error", () => {});
@@ -176,6 +176,8 @@ export async function publicRelayStatus() {
     await getRedis()?.ping();
     return { app: "Mallige Phone Relay", relay: "ready" };
   } catch {
+    redisClient?.disconnect();
+    redisClient = undefined;
     return { app: "Mallige Phone Relay", relay: "redis-unavailable" };
   }
 }
