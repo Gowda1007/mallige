@@ -35,7 +35,7 @@ def install_deps() -> Path:
     import re
     import torch
 
-    run(["pip", "install", "-q", "huggingface_hub", "safetensors", "sentencepiece", "soundfile", "lhotse", "tensorboard", "kaldialign", "typeguard"])
+    run(["pip", "install", "-q", "huggingface_hub", "safetensors", "sentencepiece", "soundfile", "lhotse", "tensorboard", "kaldialign", "typeguard", "pypinyin", "cn2an", "jieba", "kaldiio", "num2words", "lilcom"])
     # Install CUDA k2 wheel matching Kaggle's exact PyTorch + CUDA build
     need_k2 = False
     try:
