@@ -97,7 +97,7 @@ class IndicConformerCTC:
         enc_out, enc_len = self.enc.run(None, {"audio_signal": feats, "length": feat_len})
         logprobs = self.dec.run(None, {"encoder_output": enc_out})[0]
         t_len = int(enc_len[0])
-        kn_lp = logprobs[0, :t_len, self.kn_indices]
+        kn_lp = logprobs[0, :t_len, :][:, self.kn_indices]
         ids = np.argmax(kn_lp, axis=-1).tolist()
         pieces = []
         prev = -1
@@ -192,6 +192,70 @@ def cmd_rescue(db_path: Path, fts_db: Path, batch_size: int) -> None:
     print(f"Local 600M CTC + FTS5 processed {len(rows)} clips -> auto-rescued {rescued} GOLD clips (0 API calls), harvested {len(discovered_kanglish)} Kanglish pairs.")
 
 
+def cmd_rescue_triple(db_path: Path, fts_db: Path, batch_size: int) -> None:
+    """Run 3rd local teacher (cached faster-whisper-large-v3-turbo INT8) for 2-of-3 consensus."""
+    from faster_whisper import WhisperModel
+
+    conn = sqlite3.connect(str(db_path))
+    fts_conn = sqlite3.connect(str(fts_db)) if fts_db.exists() else None
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(clips)").fetchall()}
+    if "hyp_whisper" not in cols:
+        conn.execute("ALTER TABLE clips ADD COLUMN hyp_whisper TEXT DEFAULT ''")
+        conn.commit()
+    if "hyp_ctc_600m" not in cols:
+        conn.execute("ALTER TABLE clips ADD COLUMN hyp_ctc_600m TEXT DEFAULT ''")
+        conn.commit()
+
+    rows = conn.execute(
+        "SELECT clip_id, wav_path, raw_ref, hyp_tinyasr, hyp_ctc_600m FROM clips "
+        "WHERE status='NEEDS_LLM' AND hyp_whisper='' LIMIT ?",
+        (batch_size,),
+    ).fetchall()
+    if not rows:
+        print("No NEEDS_LLM clips need 3rd-teacher Whisper consensus.")
+        return
+
+    _, en_to_kn = load_kanglish_maps()
+    model = WhisperModel("mobiuslabsgmbh/faster-whisper-large-v3-turbo", device="cpu", compute_type="int8", cpu_threads=4, local_files_only=True)
+    rescued = 0
+    for i, (clip_id, wav_path, raw_ref, hyp_tiny, hyp_ctc) in enumerate(rows, 1):
+        segs, _ = model.transcribe(wav_path, language="kn", beam_size=1, vad_filter=True)
+        hyp_wh = " ".join(s.text.strip() for s in segs).strip()
+
+        t_kn = normalize_with_kanglish(hyp_tiny, en_to_kn)
+        c_kn = normalize_with_kanglish(hyp_ctc, en_to_kn)
+        w_kn = normalize_with_kanglish(hyp_wh, en_to_kn)
+        r_kn = normalize_with_kanglish(raw_ref, en_to_kn)
+
+        pairs = [
+            ("tiny_wh", t_kn, w_kn, char_error_rate(t_kn, w_kn) if (t_kn and w_kn) else 1.0),
+            ("ctc_wh", c_kn, w_kn, char_error_rate(c_kn, w_kn) if (c_kn and w_kn) else 1.0),
+            ("raw_wh", r_kn, w_kn, char_error_rate(r_kn, w_kn) if (r_kn and w_kn) else 1.0),
+        ]
+        best_name, a_txt, b_txt, best_cer = min(pairs, key=lambda x: x[3])
+        if best_cer <= 0.14:
+            if fts_conn:
+                a_hits = sum(1 for w in a_txt.split() if fts_word_exists(fts_conn, w))
+                b_hits = sum(1 for w in b_txt.split() if fts_word_exists(fts_conn, w))
+                chosen = a_txt if a_hits >= b_hits else b_txt
+            else:
+                chosen = a_txt if len(a_txt) >= len(b_txt) else b_txt
+            conn.execute(
+                "UPDATE clips SET hyp_whisper=?, status='GOLD', gold_ref=?, llm_provider='local_triple_asr', llm_reason=?, updated_at=? WHERE clip_id=?",
+                (hyp_wh, chosen, f"auto_triple_{best_name}_cer_{best_cer:.3f}", time.time(), clip_id),
+            )
+            rescued += 1
+        else:
+            conn.execute(
+                "UPDATE clips SET hyp_whisper=?, updated_at=? WHERE clip_id=?",
+                (hyp_wh, time.time(), clip_id),
+            )
+        if i % 15 == 0:
+            conn.commit()
+    conn.commit()
+    print(f"Triple-teacher (Whisper-v3-turbo INT8) processed {len(rows)} clips -> rescued {rescued} GOLD clips (0 API calls).")
+
+
 def cmd_export_shards(db_path: Path, out_dir: Path) -> None:
     """Export dialect-class JSONL shards split cleanly into train vs bench."""
     from build_gold_benchmark_v2 import classify_dialect_tag
@@ -228,14 +292,18 @@ def main() -> None:
     sub.add_parser("build-fts")
     s2 = sub.add_parser("rescue-ctc")
     s2.add_argument("--batch-size", type=int, default=400)
-    s3 = sub.add_parser("export-shards")
-    s3.add_argument("--out-dir", type=Path, default=DEFAULT_DB.parent)
+    s3 = sub.add_parser("rescue-triple")
+    s3.add_argument("--batch-size", type=int, default=200)
+    s4 = sub.add_parser("export-shards")
+    s4.add_argument("--out-dir", type=Path, default=DEFAULT_DB.parent)
     args = p.parse_args()
 
     if args.cmd == "build-fts":
         build_fts_index(args.fts_db)
     elif args.cmd == "rescue-ctc":
         cmd_rescue(args.db, args.fts_db, args.batch_size)
+    elif args.cmd == "rescue-triple":
+        cmd_rescue_triple(args.db, args.fts_db, args.batch_size)
     elif args.cmd == "export-shards":
         cmd_export_shards(args.db, args.out_dir)
 
