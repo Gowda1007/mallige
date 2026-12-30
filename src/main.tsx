@@ -197,7 +197,7 @@ function App() {
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState("");
   const [phoneSiteUrl, setPhoneSiteUrl] = useState(
-    () => localStorage.getItem("mallige_phone_site_url") || "https://mallige.nithyanandagowda.tech"
+    () => localStorage.getItem("mallige_phone_site_url") || "https://mallige.vercel.app"
   );
   const [sysRes, setSysRes] = useState<{ cpuThreads: number; recommendedOnnxThreads: number; recommendedProfile: string } | null>(null);
   const [phoneQrSvg, setPhoneQrSvg] = useState("");
