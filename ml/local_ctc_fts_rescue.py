@@ -187,6 +187,9 @@ def cmd_rescue(db_path: Path, fts_db: Path, batch_size: int) -> None:
             )
         if i % 25 == 0:
             conn.commit()
+        if i % 50 == 0:
+            print(f"[cool-down] 600M CTC processed {i}/{len(rows)} clips; pausing 12s for thermal cooling...", flush=True)
+            time.sleep(12)
     conn.commit()
     if discovered_kanglish:
         out_k = db_path.parent / "discovered_kanglish.json"
@@ -258,6 +261,9 @@ def cmd_rescue_triple(db_path: Path, fts_db: Path, batch_size: int) -> None:
             )
         if i % 15 == 0:
             conn.commit()
+        if i % 40 == 0:
+            print(f"[cool-down] Whisper processed {i}/{len(rows)} clips; pausing 18s for thermal cooling...", flush=True)
+            time.sleep(18)
     conn.commit()
     print(f"Triple-teacher (Whisper-v3-turbo INT8) processed {len(rows)} clips -> rescued {rescued} GOLD clips (0 API calls).")
 
