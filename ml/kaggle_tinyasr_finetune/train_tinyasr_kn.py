@@ -35,7 +35,7 @@ def install_deps() -> Path:
     import re
     import torch
 
-    run(["pip", "install", "-q", "huggingface_hub", "safetensors", "sentencepiece", "soundfile", "lhotse", "tensorboard"])
+    run(["pip", "install", "-q", "huggingface_hub", "safetensors", "sentencepiece", "soundfile", "lhotse", "tensorboard", "kaldialign", "typeguard"])
     # Install CUDA k2 wheel matching Kaggle's exact PyTorch + CUDA build
     need_k2 = False
     try:
@@ -59,10 +59,11 @@ def install_deps() -> Path:
         import _k2  # noqa: F401
         print("Verified _k2 CUDA import OK for torch", tv, "cuda", cu)
 
-    icefall_dir = WORK / "icefall"
+    icefall_dir = Path("/tmp/icefall")
     if not icefall_dir.exists():
         run(["git", "clone", "--depth", "1", "https://github.com/k2-fsa/icefall.git", str(icefall_dir)])
         run(["pip", "install", "-q", "-e", str(icefall_dir), "--no-deps"])
+    run(["python3", "-c", "import _k2, kaldialign, lhotse, icefall; print('All training imports OK')"])
     return icefall_dir
 
 
