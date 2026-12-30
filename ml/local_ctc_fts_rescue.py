@@ -111,7 +111,8 @@ class IndicConformerCTC:
 def fts_word_exists(fts_conn: sqlite3.Connection, word: str) -> bool:
     if len(word) < 3:
         return True
-    row = fts_conn.execute("SELECT 1 FROM vocab WHERE word = ? LIMIT 1", (word,)).fetchone()
+    safe_word = word.replace('"', '""')
+    row = fts_conn.execute("SELECT 1 FROM vocab WHERE vocab MATCH ? LIMIT 1", (f'"{safe_word}"',)).fetchone()
     return row is not None
 
 
@@ -129,8 +130,9 @@ def harvest_kanglish_pairs(raw_tokens: list[str], tiny_tokens: list[str], out_ma
 
 
 def cmd_rescue(db_path: Path, fts_db: Path, batch_size: int) -> None:
-    conn = sqlite3.connect(str(db_path))
-    fts_conn = sqlite3.connect(str(fts_db)) if fts_db.exists() else None
+    conn = sqlite3.connect(str(db_path), timeout=30)
+    conn.execute("PRAGMA journal_mode=WAL")
+    fts_conn = sqlite3.connect(str(fts_db), timeout=30) if fts_db.exists() else None
     cols = {r[1] for r in conn.execute("PRAGMA table_info(clips)").fetchall()}
     if "hyp_ctc_600m" not in cols:
         conn.execute("ALTER TABLE clips ADD COLUMN hyp_ctc_600m TEXT DEFAULT ''")
@@ -196,8 +198,9 @@ def cmd_rescue_triple(db_path: Path, fts_db: Path, batch_size: int) -> None:
     """Run 3rd local teacher (cached faster-whisper-large-v3-turbo INT8) for 2-of-3 consensus."""
     from faster_whisper import WhisperModel
 
-    conn = sqlite3.connect(str(db_path))
-    fts_conn = sqlite3.connect(str(fts_db)) if fts_db.exists() else None
+    conn = sqlite3.connect(str(db_path), timeout=30)
+    conn.execute("PRAGMA journal_mode=WAL")
+    fts_conn = sqlite3.connect(str(fts_db), timeout=30) if fts_db.exists() else None
     cols = {r[1] for r in conn.execute("PRAGMA table_info(clips)").fetchall()}
     if "hyp_whisper" not in cols:
         conn.execute("ALTER TABLE clips ADD COLUMN hyp_whisper TEXT DEFAULT ''")
@@ -219,7 +222,10 @@ def cmd_rescue_triple(db_path: Path, fts_db: Path, batch_size: int) -> None:
     model = WhisperModel("mobiuslabsgmbh/faster-whisper-large-v3-turbo", device="cpu", compute_type="int8", cpu_threads=4, local_files_only=True)
     rescued = 0
     for i, (clip_id, wav_path, raw_ref, hyp_tiny, hyp_ctc) in enumerate(rows, 1):
-        segs, _ = model.transcribe(wav_path, language="kn", beam_size=1, vad_filter=True)
+        audio = read_wav_f32(wav_path)
+        if audio.size == 0:
+            continue
+        segs, _ = model.transcribe(audio, language="kn", beam_size=1, vad_filter=True)
         hyp_wh = " ".join(s.text.strip() for s in segs).strip()
 
         t_kn = normalize_with_kanglish(hyp_tiny, en_to_kn)
