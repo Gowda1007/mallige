@@ -341,6 +341,34 @@ fn get_dictation_fsm_state(fsm: tauri::State<'_, DictationFsmState>) -> Result<S
     Ok(fsm_state_label(&guard.state))
 }
 
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SystemResources {
+    cpu_threads: usize,
+    recommended_onnx_threads: usize,
+    recommended_profile: &'static str,
+}
+
+#[tauri::command]
+fn get_system_resources() -> SystemResources {
+    let cpu_threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(2);
+    let recommended_onnx_threads = (cpu_threads / 2).clamp(1, 4);
+    let recommended_profile = if cpu_threads < 4 {
+        "lite"
+    } else if cpu_threads < 8 {
+        "balanced"
+    } else {
+        "performance"
+    };
+    SystemResources {
+        cpu_threads,
+        recommended_onnx_threads,
+        recommended_profile,
+    }
+}
+
 #[tauri::command]
 fn undo_last_dictation(
     app: AppHandle,
@@ -1147,7 +1175,8 @@ pub fn run() {
             hotkey_press,
             hotkey_release,
             get_dictation_fsm_state,
-            undo_last_dictation
+            undo_last_dictation,
+            get_system_resources
         ])
         .setup(|app| {
             app.manage(typing_engine::TypingEngineState::default());

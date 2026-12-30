@@ -196,7 +196,10 @@ function App() {
   const [clients, setClients] = useState(0);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState("");
-  const [phoneSiteUrl, setPhoneSiteUrl] = useState(() => localStorage.getItem("mallige_phone_site_url") || "");
+  const [phoneSiteUrl, setPhoneSiteUrl] = useState(
+    () => localStorage.getItem("mallige_phone_site_url") || "https://mallige.nithyanandagowda.tech"
+  );
+  const [sysRes, setSysRes] = useState<{ cpuThreads: number; recommendedOnnxThreads: number; recommendedProfile: string } | null>(null);
   const [phoneQrSvg, setPhoneQrSvg] = useState("");
   const [phoneQrUrl, setPhoneQrUrl] = useState("");
   const [relayStatus, setRelayStatus] = useState("");
@@ -522,6 +525,7 @@ function App() {
     if (!IS_TAURI) return;
     void invoke<TypingLayout>("get_typing_layout").then(setTypingLayout).catch(() => {});
     void invoke<ActiveAppContext>("get_active_app_context").then(setAppCtx).catch(() => {});
+    void invoke<{ cpuThreads: number; recommendedOnnxThreads: number; recommendedProfile: string }>("get_system_resources").then(setSysRes).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -1479,28 +1483,16 @@ function App() {
                   {phoneQrSvg || info ? <div className="qr-code" role="img" aria-label="QR code to connect a phone" dangerouslySetInnerHTML={{ __html: phoneQrSvg || info?.qrSvg || "" }} /> : <div className="qr-placeholder">ಮ</div>}
                 </div>
                 <p className="scan-label">{phoneQrUrl ? "Scan to connect from anywhere" : "Scan to connect on this network"}</p>
-                <label className="lan-picker">
-                  <span>Secure phone page (HTTPS)</span>
-                  <input
-                    type="url"
-                    inputMode="url"
-                    autoComplete="url"
-                    placeholder="https://mallige.nithyanandagowda.tech"
-                    value={phoneSiteUrl}
-                    onChange={(event) => {
-                      setPhoneSiteUrl(event.target.value);
-                      setPhoneQrSvg("");
-                      setPhoneQrUrl("");
-                      relayGroupRef.current = "";
-                      relaySocketRef.current?.close();
-                    }}
-                  />
-                </label>
-                <button className="quiet-action" type="button" disabled={relayBusy || !phoneSiteUrl.trim()} onClick={() => void createPhoneRelay()}>
-                  {relayBusy ? "Creating secure QR…" : "Create cross-network QR"}
+                <button className="quiet-action" type="button" disabled={relayBusy} onClick={() => void createPhoneRelay()}>
+                  {relayBusy ? "Creating secure QR…" : "Connect over internet"}
                 </button>
                 {relayStatus && <p className="font-notice" role="status">{relayStatus}</p>}
                 {info?.vpnHint && <p className="vpn-warning">{info.vpnHint}</p>}
+                {sysRes && (
+                  <p className="token-line">
+                    {sysRes.cpuThreads} CPU threads · {sysRes.recommendedProfile} profile ({sysRes.recommendedOnnxThreads} ONNX threads)
+                  </p>
+                )}
                 {info && interfaces.length > 1 && (
                   <label className="lan-picker">
                     <span>Network</span>
@@ -1517,10 +1509,6 @@ function App() {
                     </select>
                   </label>
                 )}
-                {info && <>
-                  <p className="lan-link">{phoneQrUrl || info.lanUrl}</p>
-                  <p className="token-line">Session token <strong>{info.sessionToken}</strong></p>
-                </>}
               </aside>
             </section>
           )}
