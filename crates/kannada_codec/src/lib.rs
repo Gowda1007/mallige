@@ -878,6 +878,44 @@ mod tests {
     }
 
     #[test]
+    fn fuzz_round_trips_deterministic_kannada_syllables() {
+        let consonants = [
+            "ಕ", "ಖ", "ಗ", "ಚ", "ಜ", "ಟ", "ಡ", "ತ", "ದ", "ನ", "ಪ", "ಬ", "ಮ", "ಯ", "ರ", "ಲ", "ವ",
+            "ಶ", "ಸ", "ಹ", "ಳ",
+        ];
+        let matras = ["", "ಾ", "ಿ", "ೀ", "ು", "ೂ", "ೆ", "ೇ", "ೈ", "ೊ", "ೋ", "ೌ"];
+        let mut seed: u64 = 0x5EED_CAFE_BABE_1234;
+        let mut next = || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            seed as usize
+        };
+        for _ in 0..1000 {
+            let mut phrase = String::new();
+            let words = 1 + (next() % 4);
+            for w in 0..words {
+                if w > 0 {
+                    phrase.push(' ');
+                }
+                let syls = 1 + (next() % 3);
+                for _ in 0..syls {
+                    let c = consonants[next() % consonants.len()];
+                    let m = matras[next() % matras.len()];
+                    phrase.push_str(c);
+                    phrase.push_str(m);
+                }
+            }
+            let encoded = unicode_to_nudi(&phrase);
+            let decoded = nudi_to_unicode(&encoded);
+            assert_eq!(
+                decoded, phrase,
+                "fuzz round-trip mismatch: '{phrase}' -> '{encoded}' -> '{decoded}'"
+            );
+        }
+    }
+
+    #[test]
     fn converts_unicode_to_all_sanchaya_legacy_fonts() {
         use crate::{match_font_to_legacy_id, unicode_to_legacy, LegacyFont};
         let sample = "ಕನ್ನಡ";

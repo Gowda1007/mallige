@@ -67,8 +67,8 @@ impl DictationFsm {
                     self.state = State::Listening { mode: Mode::Toggle };
                 }
             } else {
-                // Recover from missing timestamp so Hold mode can never get stuck.
-                self.state = State::Listening { mode: Mode::Toggle };
+                // Recover to Idle so Hold mode never gets silently locked in Toggle.
+                self.state = State::Idle;
             }
         }
         self.hotkey_pressed_at = None;
