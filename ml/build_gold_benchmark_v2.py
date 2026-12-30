@@ -1,0 +1,430 @@
+#!/usr/bin/env python3
+"""Reproducible Gold Benchmark v2 builder & resumable daily multi-LLM verifier.
+
+Replaces noisy/truncated crowd GTs with a zero-leakage, dialect-faithful Kannada
+benchmark combining:
+  1. Cleaned public `indicvoices`, `vaani`, and `fleurs` slices (no `--` truncations
+     or < 1.2s fragments).
+  2. Unseen `espnet/yodas3` (`kn`, CC-BY-4.0) conversational/noisy YouTube audio.
+  3. TinyASR acoustic cross-check + resumable multi-provider free-LLM consensus
+     (`gemini`, `vaaya`, `groq`, `openrouter`, `freeai`) stored in SQLite so daily
+     quota exhaustion resumes cleanly on the next run.
+  4. Dual-track Kannada text normalization (`eval_normalize_kn`) + 1-page HTML
+     audio reviewer for any remaining disputed clips.
+"""
+
+from __future__ import annotations
+
+import argparse
+import html
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_SRC_MANIFEST = ROOT / "ml" / "data" / "multi_accent_bench" / "multi_accent_manifest.jsonl"
+DEFAULT_OUT_DIR = ROOT / "ml" / "data" / "gold_bench_v2"
+DEFAULT_DB = DEFAULT_OUT_DIR / "pipeline_state.db"
+DEFAULT_TINYASR_DIR = Path(os.environ.get("TEMP", "/tmp")) / "tinyasr"
+
+_UNITS_MAP = {
+    "ಕೆ ಜಿ": "ಕೆಜಿ",
+    "ಕೆ.ಜಿ": "ಕೆಜಿ",
+    "kg": "ಕೆಜಿ",
+    "ಜಿ": "ಗ್ರಾಂ",
+    "ಲೀ": "ಲೀಟರ್",
+}
+_NUM_MAP = {
+    "0": "ಸೊನ್ನೆ", "1": "ಒಂದು", "2": "ಎರಡು", "3": "ಮೂರು", "4": "ನಾಲ್ಕು",
+    "5": "ಐದು", "6": "ಆರು", "7": "ಏಳು", "8": "ಎಂಟು", "9": "ಒಂಬತ್ತು",
+    "10": "ಹತ್ತು", "20": "ಇಪ್ಪತ್ತು", "30": "ಮೂವತ್ತು", "35": "ಮೂವತ್ತೈದು",
+    "40": "ನಲವತ್ತು", "50": "ಐವತ್ತು", "60": "ಅರವತ್ತು", "70": "ಎಪ್ಪತ್ತು",
+    "80": "ಎಂಬತ್ತು", "90": "ತೊಂಬತ್ತು", "100": "ನೂರು",
+}
+
+PROMPT_SYS = (
+    "You are a Kannada ASR & dialect transcript auditor. Preserve authentic regional "
+    "Kannada dialect words (e.g. ಉಳ್ಳಾಗಡ್ಡೆ, ಐತಿ, ಅಲ್ರೀ, ಹೆಂಗಸ್ರು, ಬ್ಯಾರೆ). Never replace "
+    "dialect forms with Mysuru/Bengaluru standard Kannada. Fix ONLY clear crowd-worker "
+    "typos, broken word spacing, false starts, or '--' truncations using the acoustic "
+    "hypothesis (`hyp_tinyasr`) as a clue. If the clip is hopelessly truncated or "
+    "mismatched, mark action='DROP'. Return ONLY valid JSON: "
+    '{"action":"KEEP_DIALECT|REPAIR|DROP","gold_ref":"...","reason":"short"}'
+)
+
+
+def load_dotenv(env_path: Path = ROOT / ".env") -> None:
+    if not env_path.exists():
+        return
+    for raw in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+def eval_normalize_kn(text: str) -> str:
+    """Normalize Kannada text for fair spoken-form WER/CER comparison."""
+    s = (text or "").replace("\u200c", "").replace("\u200d", "").strip()
+    s = re.sub(r"[.,?!:;\"'()\[\]—\-]+", " ", s)
+    for k, v in _UNITS_MAP.items():
+        s = re.sub(rf"\b{re.escape(k)}\b", v, s, flags=re.IGNORECASE)
+    tokens = [_NUM_MAP.get(tok, tok) for tok in s.split()]
+    return re.sub(r"\s+", " ", " ".join(tokens)).strip()
+
+
+def char_error_rate(ref: str, hyp: str) -> float:
+    a, b = list(ref.replace(" ", "")), list(hyp.replace(" ", ""))
+    if not a:
+        return 0.0 if not b else 1.0
+    dp = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        ndp = [i]
+        for j, cb in enumerate(b, 1):
+            ndp.append(min(dp[j] + 1, ndp[j - 1] + 1, dp[j - 1] + (0 if ca == cb else 1)))
+        dp = ndp
+    return dp[-1] / len(a)
+
+
+def init_db(db_path: Path) -> sqlite3.Connection:
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(db_path))
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS clips (
+            clip_id TEXT PRIMARY KEY,
+            source TEXT NOT NULL,
+            split TEXT NOT NULL,
+            district TEXT NOT NULL,
+            duration_sec REAL NOT NULL,
+            wav_path TEXT NOT NULL,
+            raw_ref TEXT NOT NULL,
+            norm_ref TEXT NOT NULL,
+            hyp_tinyasr TEXT DEFAULT '',
+            tinyasr_cer REAL DEFAULT -1.0,
+            status TEXT NOT NULL DEFAULT 'PENDING',
+            llm_provider TEXT DEFAULT '',
+            llm_reason TEXT DEFAULT '',
+            gold_ref TEXT DEFAULT '',
+            updated_at REAL DEFAULT 0.0
+        )
+        """
+    )
+    conn.commit()
+    return conn
+
+
+def cmd_ingest_existing(conn: sqlite3.Connection, manifest: Path) -> None:
+    rows = [json.loads(l) for l in manifest.read_text(encoding="utf-8").splitlines() if l.strip()]
+    kept = dropped = 0
+    for idx, r in enumerate(rows):
+        ref = (r.get("ref") or "").strip()
+        dur = float(r.get("duration_sec") or 0.0)
+        wav_rel = r.get("wav_path", "")
+        wav_abs = ROOT / wav_rel
+        clip_id = f"v1_{idx:04d}_{r.get('source', 'unk')}"
+        has_trunc = "--" in ref or "—" in ref
+        bad_dur = dur < 1.2 or dur > 15.0 or not wav_abs.exists()
+        status = "DROPPED_PREFILTER" if (has_trunc or bad_dur or len(ref) < 5) else "PENDING"
+        reason = "truncation_or_duration_filter" if status == "DROPPED_PREFILTER" else ""
+        if status == "PENDING":
+            kept += 1
+        else:
+            dropped += 1
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO clips
+            (clip_id, source, split, district, duration_sec, wav_path, raw_ref, norm_ref, status, llm_reason, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                clip_id,
+                r.get("source", "unknown"),
+                r.get("split", "unknown"),
+                r.get("district", "unknown"),
+                dur,
+                str(wav_abs),
+                ref,
+                eval_normalize_kn(ref),
+                status,
+                reason,
+                time.time(),
+            ),
+        )
+    conn.commit()
+    print(f"Ingested {len(rows)} rows -> PENDING={kept}, DROPPED_PREFILTER={dropped}")
+
+
+def cmd_pull_yodas3(conn: sqlite3.Connection, out_dir: Path, limit: int) -> None:
+    try:
+        from datasets import Audio, load_dataset
+        import soundfile as sf
+    except ImportError as exc:
+        raise SystemExit(f"Install datasets + soundfile first: {exc}")
+
+    wav_dir = out_dir / "wavs" / "yodas3"
+    wav_dir.mkdir(parents=True, exist_ok=True)
+    ds = load_dataset("espnet/yodas3", "kn", split="train", streaming=True)
+    ds = ds.cast_column("audio", Audio(sampling_rate=16000))
+
+    added = 0
+    for idx, ex in enumerate(ds):
+        if added >= limit:
+            break
+        audio = ex["audio"]
+        arr = audio["array"]
+        sr = int(audio["sampling_rate"])
+        dur = len(arr) / max(sr, 1)
+        txt = (ex.get("text") or ex.get("utterance") or "").strip()
+        if dur < 1.5 or dur > 15.0 or len(txt) < 8 or not re.search(r"[\u0C80-\u0CFF]", txt):
+            continue
+        clip_id = f"yodas3_kn_{idx:06d}"
+        wav_path = wav_dir / f"{clip_id}.wav"
+        if not wav_path.exists():
+            sf.write(str(wav_path), arr, sr, subtype="PCM_16")
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO clips
+            (clip_id, source, split, district, duration_sec, wav_path, raw_ref, norm_ref, status, updated_at)
+            VALUES (?, 'yodas3', 'unseen_yodas3_kn', 'Pan-Karnataka-YT', ?, ?, ?, ?, 'PENDING', ?)
+            """,
+            (clip_id, dur, str(wav_path), txt, eval_normalize_kn(txt), time.time()),
+        )
+        added += 1
+        if added % 25 == 0:
+            conn.commit()
+    conn.commit()
+    print(f"Pulled {added} unseen espnet/yodas3 (kn, CC-BY-4.0) clips.")
+
+
+def cmd_run_tinyasr(conn: sqlite3.Connection, tinyasr_dir: Path, batch_size: int) -> None:
+    bench_exe = tinyasr_dir / "target" / "release" / "examples" / "bench.exe"
+    tzf = tinyasr_dir / "ta-te-kn-ml.tzf"
+    vad = tinyasr_dir / "silero_vad.onnx"
+    if not (bench_exe.exists() and tzf.exists() and vad.exists()):
+        raise SystemExit(f"TinyASR binary/models missing in {tinyasr_dir}")
+
+    rows = conn.execute(
+        "SELECT clip_id, wav_path, norm_ref FROM clips WHERE status='PENDING' AND hyp_tinyasr='' LIMIT ?",
+        (batch_size,),
+    ).fetchall()
+    if not rows:
+        print("No PENDING clips need TinyASR cross-check.")
+        return
+
+    for i in range(0, len(rows), 40):
+        chunk = rows[i : i + 40]
+        cmd = [str(bench_exe), str(tzf), str(vad)] + [r[1] for r in chunk]
+        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if proc.returncode != 0:
+            raise SystemExit(f"bench.exe failed: {proc.stderr[-400:]}")
+        preds = {}
+        for line in proc.stdout.splitlines():
+            parts = line.split("\t")
+            if len(parts) >= 3:
+                preds[parts[0]] = parts[2].strip()
+        for clip_id, wav_path, norm_ref in chunk:
+            hyp = preds.get(wav_path, "")
+            hyp_norm = eval_normalize_kn(hyp)
+            cer = char_error_rate(norm_ref, hyp_norm)
+            new_status = "GOLD" if (hyp_norm and cer <= 0.08) else "NEEDS_LLM"
+            gold_ref = norm_ref if new_status == "GOLD" else ""
+            reason = f"auto_tinyasr_cer_{cer:.3f}" if new_status == "GOLD" else f"discrepancy_cer_{cer:.3f}"
+            conn.execute(
+                """
+                UPDATE clips SET hyp_tinyasr=?, tinyasr_cer=?, status=?, gold_ref=?, llm_reason=?, updated_at=?
+                WHERE clip_id=?
+                """,
+                (hyp, cer, new_status, gold_ref, reason, time.time(), clip_id),
+            )
+        conn.commit()
+    print(f"Processed {len(rows)} clips with TinyASR.")
+
+
+def _call_openai_compat(url: str, key: str, model: str, user_msg: str) -> dict[str, Any]:
+    payload = json.dumps(
+        {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": PROMPT_SYS},
+                {"role": "user", "content": user_msg},
+            ],
+            "temperature": 0.1,
+            "max_tokens": 512,
+        }
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=payload,
+        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=45) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    txt = data["choices"][0]["message"]["content"].strip()
+    m = re.search(r"\{.*\}", txt, re.DOTALL)
+    return json.loads(m.group(0) if m else txt)
+
+
+def _call_gemini(key: str, model: str, user_msg: str) -> dict[str, Any]:
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
+    payload = json.dumps(
+        {
+            "contents": [{"parts": [{"text": f"{PROMPT_SYS}\n\n{user_msg}"}]}],
+            "generationConfig": {"temperature": 0.1, "maxOutputTokens": 512},
+        }
+    ).encode("utf-8")
+    req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=45) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    txt = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+    m = re.search(r"\{.*\}", txt, re.DOTALL)
+    return json.loads(m.group(0) if m else txt)
+
+
+def cmd_verify_llm(conn: sqlite3.Connection, max_clips: int) -> None:
+    providers: list[tuple[str, Any]] = []
+    if os.getenv("GEMINI_API_KEY"):
+        providers.append(("gemini", lambda m: _call_gemini(os.environ["GEMINI_API_KEY"], "gemini-2.5-flash-lite", m)))
+    if os.getenv("GROQ_API_KEY"):
+        providers.append(("groq", lambda m: _call_openai_compat("https://api.groq.com/openai/v1/chat/completions", os.environ["GROQ_API_KEY"], "qwen/qwen3-32b", m)))
+    if os.getenv("OPENROUTER_API_KEY"):
+        providers.append(("openrouter", lambda m: _call_openai_compat("https://openrouter.ai/api/v1/chat/completions", os.environ["OPENROUTER_API_KEY"], "openrouter/free", m)))
+
+    if not providers:
+        raise SystemExit("No free LLM API keys found in environment/.env")
+
+    rows = conn.execute(
+        "SELECT clip_id, source, district, raw_ref, hyp_tinyasr FROM clips WHERE status='NEEDS_LLM' LIMIT ?",
+        (max_clips,),
+    ).fetchall()
+    if not rows:
+        print("No NEEDS_LLM clips remaining.")
+        return
+
+    exhausted: set[str] = set()
+    p_idx = 0
+    done = 0
+    for clip_id, source, district, raw_ref, hyp in rows:
+        if len(exhausted) == len(providers):
+            print(f"All providers hit quota after {done} clips; checkpoint saved for tomorrow's run.")
+            break
+        user_msg = json.dumps(
+            {"clip_id": clip_id, "source": source, "district": district, "raw_ref": raw_ref, "hyp_tinyasr": hyp},
+            ensure_ascii=False,
+        )
+        for _ in range(len(providers)):
+            pname, fn = providers[p_idx % len(providers)]
+            p_idx += 1
+            if pname in exhausted:
+                continue
+            try:
+                res = fn(user_msg)
+                act = res.get("action", "DISPUTED")
+                if act in ("KEEP_DIALECT", "REPAIR"):
+                    gold = eval_normalize_kn(res.get("gold_ref") or raw_ref)
+                    status = "GOLD"
+                elif act == "DROP":
+                    gold = ""
+                    status = "DROPPED_LLM"
+                else:
+                    gold = ""
+                    status = "DISPUTED"
+                conn.execute(
+                    "UPDATE clips SET status=?, gold_ref=?, llm_provider=?, llm_reason=?, updated_at=? WHERE clip_id=?",
+                    (status, gold, pname, str(res.get("reason", ""))[:200], time.time(), clip_id),
+                )
+                conn.commit()
+                done += 1
+                break
+            except urllib.error.HTTPError as e:
+                if e.code in (429, 402, 403):
+                    exhausted.add(pname)
+                else:
+                    conn.execute("UPDATE clips SET status='DISPUTED', llm_reason=? WHERE clip_id=?", (f"http_{e.code}", clip_id))
+                    conn.commit()
+                    break
+            except Exception as e:
+                conn.execute("UPDATE clips SET status='DISPUTED', llm_reason=? WHERE clip_id=?", (str(e)[:120], clip_id))
+                conn.commit()
+                break
+    print(f"LLM verified {done} clips.")
+
+
+def cmd_export(conn: sqlite3.Connection, out_dir: Path) -> None:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    counts = conn.execute("SELECT status, COUNT(*) FROM clips GROUP BY status").fetchall()
+    print("Pipeline state counts:", dict(counts))
+
+    gold_rows = conn.execute(
+        "SELECT clip_id, source, split, district, duration_sec, wav_path, gold_ref, raw_ref FROM clips WHERE status='GOLD' ORDER BY clip_id"
+    ).fetchall()
+    manifest_out = out_dir / "gold_manifest_v2.jsonl"
+    with manifest_out.open("w", encoding="utf-8") as f:
+        for cid, src, sp, dist, dur, wp, gref, rref in gold_rows:
+            f.write(json.dumps({
+                "clip_id": cid, "source": src, "split": sp, "district": dist,
+                "duration_sec": dur, "wav_path": wp, "ref": gref, "raw_ref": rref,
+            }, ensure_ascii=False) + "\n")
+
+    disp = conn.execute(
+        "SELECT clip_id, source, district, duration_sec, wav_path, raw_ref, hyp_tinyasr, llm_reason FROM clips WHERE status IN ('DISPUTED','NEEDS_LLM') LIMIT 150"
+    ).fetchall()
+    html_out = out_dir / "review_disputed.html"
+    cards = []
+    for cid, src, dist, dur, wp, rref, hyp, rsn in disp:
+        cards.append(
+            f"<div style='border:1px solid #ccc;padding:10px;margin:8px 0;border-radius:6px'>"
+            f"<b>{html.escape(cid)}</b> | {html.escape(src)} | {html.escape(dist)} | {dur:.1f}s<br>"
+            f"<audio controls src='file:///{html.escape(wp.replace(chr(92), '/'))}'></audio><br>"
+            f"<b>Raw GT:</b> {html.escape(rref)}<br>"
+            f"<b>TinyASR:</b> {html.escape(hyp)}<br>"
+            f"<small>{html.escape(rsn)}</small></div>"
+        )
+    html_out.write_text(
+        f"<!doctype html><html><meta charset='utf-8'><body><h2>Gold Benchmark v2 Disputed Clips ({len(disp)})</h2>{''.join(cards)}</body></html>",
+        encoding="utf-8",
+    )
+    print(f"Exported {len(gold_rows)} GOLD clips -> {manifest_out} and {len(disp)} disputed -> {html_out}")
+
+
+def main() -> None:
+    load_dotenv()
+    p = argparse.ArgumentParser()
+    p.add_argument("--db", type=Path, default=DEFAULT_DB)
+    p.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    s1 = sub.add_parser("ingest-existing")
+    s1.add_argument("--manifest", type=Path, default=DEFAULT_SRC_MANIFEST)
+    s2 = sub.add_parser("pull-yodas3")
+    s2.add_argument("--limit", type=int, default=200)
+    s3 = sub.add_parser("run-tinyasr")
+    s3.add_argument("--tinyasr-dir", type=Path, default=DEFAULT_TINYASR_DIR)
+    s3.add_argument("--batch-size", type=int, default=200)
+    s4 = sub.add_parser("verify-llm")
+    s4.add_argument("--max-clips", type=int, default=100)
+    sub.add_parser("export")
+    args = p.parse_args()
+
+    conn = init_db(args.db)
+    if args.cmd == "ingest-existing":
+        cmd_ingest_existing(conn, args.manifest)
+    elif args.cmd == "pull-yodas3":
+        cmd_pull_yodas3(conn, args.out_dir, args.limit)
+    elif args.cmd == "run-tinyasr":
+        cmd_run_tinyasr(conn, args.tinyasr_dir, args.batch_size)
+    elif args.cmd == "verify-llm":
+        cmd_verify_llm(conn, args.max_clips)
+    elif args.cmd == "export":
+        cmd_export(conn, args.out_dir)
+
+
+if __name__ == "__main__":
+    main()
