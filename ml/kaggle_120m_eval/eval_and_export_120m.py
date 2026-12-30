@@ -123,6 +123,11 @@ def main() -> None:
                 "spe_tokenizer_vocab": str(extract_dir / os.path.basename(kn_tok.get("spe_tokenizer_vocab", "tokenizer.vocab")).removeprefix("nemo:")),
             }
             print(f"[load] Patched tokenizer config: {cfg['tokenizer']}", flush=True)
+        for section in ("decoder", "joint"):
+            if isinstance(cfg.get(section), dict):
+                cfg[section].pop("multisoftmax", None)
+        if isinstance(cfg.get("aux_ctc"), dict) and isinstance(cfg["aux_ctc"].get("decoder"), dict):
+            cfg["aux_ctc"]["decoder"].pop("multisoftmax", None)
         patched_cfg = WORK_DIR / "model_config_patched.yaml"
         patched_cfg.write_text(yaml.safe_dump(cfg, allow_unicode=True), encoding="utf-8")
         model = nemo_asr.models.EncDecHybridRNNTCTCBPEModel.restore_from(
