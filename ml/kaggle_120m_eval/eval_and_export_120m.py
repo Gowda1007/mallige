@@ -97,7 +97,37 @@ def main() -> None:
     nemo_path = hf_hub_download(MODEL_REPO, NEMO_FILE, token=hf_read_token or None)
     device = "cuda" if torch.cuda.is_available() else "cpu"
     print(f"[load] Loading {NEMO_FILE} on {device}...", flush=True)
-    model = nemo_asr.models.EncDecHybridRNNTCTCBPEModel.restore_from(nemo_path, map_location=device)
+    try:
+        model = nemo_asr.models.EncDecHybridRNNTCTCBPEModel.restore_from(nemo_path, map_location=device)
+    except KeyError as e:
+        print(f"[load] Upstream NeMo restore_from hit KeyError({e}); patching model_config.yaml...", flush=True)
+        import tarfile
+        import yaml
+        extract_dir = WORK_DIR / "nemo_unpacked"
+        extract_dir.mkdir(parents=True, exist_ok=True)
+        with tarfile.open(nemo_path, "r:*") as tf:
+            tf.extractall(extract_dir)
+        cfg_path = extract_dir / "model_config.yaml"
+        cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+        tok = cfg.get("tokenizer", {})
+        if "dir" not in tok:
+            langs = tok.get("langs", {})
+            kn_tok = langs.get("kn", {}) if isinstance(langs, dict) else {}
+            tok_dir = str(kn_tok.get("dir", extract_dir))
+            tok_type = kn_tok.get("type", tok.get("type", "bpe"))
+            cfg["tokenizer"] = {
+                "dir": tok_dir,
+                "type": tok_type,
+                "model_path": str(extract_dir / os.path.basename(kn_tok.get("model_path", "tokenizer.model"))),
+                "vocab_path": str(extract_dir / os.path.basename(kn_tok.get("vocab_path", "vocab.txt"))),
+                "spe_tokenizer_vocab": str(extract_dir / os.path.basename(kn_tok.get("spe_tokenizer_vocab", "tokenizer.vocab"))),
+            }
+            print(f"[load] Patched tokenizer config: {cfg['tokenizer']}", flush=True)
+        patched_cfg = WORK_DIR / "model_config_patched.yaml"
+        patched_cfg.write_text(yaml.safe_dump(cfg, allow_unicode=True), encoding="utf-8")
+        model = nemo_asr.models.EncDecHybridRNNTCTCBPEModel.restore_from(
+            nemo_path, map_location=device, override_config_path=str(patched_cfg)
+        )
     model.eval()
 
     ctc_head = getattr(model, "ctc_decoder", None) or getattr(getattr(model, "aux_ctc", None), "decoder", None)
