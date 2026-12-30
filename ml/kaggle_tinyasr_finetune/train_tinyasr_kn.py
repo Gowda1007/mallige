@@ -86,82 +86,88 @@ def download_tinyasr_assets() -> tuple[Path, Path, Path]:
     return train_dir, init_ckpt, tok_dir
 
 
-def build_yodas3_cuts(out_cuts: Path, max_clips: int = 1200) -> None:
-    """Stream espnet/yodas3 (kn, CC-BY-4.0) 0000.tar directly into 16kHz WAVs + Lhotse CutSet."""
-    from lhotse import CutSet, MonoCut, Recording, SupervisionSegment
+def build_yodas3_cuts(out_cuts: Path, lang: str = "kn", shards: tuple[int, ...] = (1, 2), max_clips: int = 1200, resample_8k: bool = False) -> int:
+    """Stream espnet/yodas3 (<lang>, CC-BY-4.0) into 16kHz WAVs + Lhotse CutSet using word timestamps."""
+    from lhotse import CutSet, Recording, SupervisionSegment
 
-    wav_dir = WORK / "wavs" / "yodas3_kn"
+    tag = f"{lang}{'_8k' if resample_8k else ''}"
+    wav_dir = WORK / "wavs" / f"yodas3_{tag}"
     wav_dir.mkdir(parents=True, exist_ok=True)
-    url = "https://huggingface.co/datasets/espnet/yodas3/resolve/main/data/kn/audio/0000.tar"
 
     cuts = []
-    meta_by_id: dict[str, dict] = {}
-    tmp_dir = WORK / "tmp_tar"
+    tmp_dir = WORK / f"tmp_tar_{tag}"
     tmp_dir.mkdir(parents=True, exist_ok=True)
 
-    with urllib.request.urlopen(url, timeout=120) as resp:
-        with tarfile.open(fileobj=resp, mode="r|") as tf:
-            for member in tf:
-                if len(cuts) >= max_clips:
-                    break
-                if member.name.endswith(".json"):
-                    meta_by_id[Path(member.name).stem] = json.loads(tf.extractfile(member).read().decode("utf-8"))
-                elif member.name.endswith((".webm", ".opus", ".m4a", ".mp3", ".wav")):
-                    stem = Path(member.name).stem
-                    meta = meta_by_id.pop(stem, None)
-                    if not meta:
-                        continue
-                    src_file = tmp_dir / Path(member.name).name
-                    src_file.write_bytes(tf.extractfile(member).read())
-                    segs = meta.get("transcript") or []
-                    prev_end = -1
-                    for seg_i, seg in enumerate(segs):
-                        if len(cuts) >= max_clips:
-                            break
-                        st_base = int(seg.get("start") or 0)
-                        txt = (seg.get("text") or "").replace(">>", " ").strip()
-                        words = seg.get("words") or []
-                        if words:
-                            st = max(0, st_base + int(words[0].get("t") or 0) - 100)
-                            end = st_base + int(words[-1].get("t") or 0) + 550
-                            if seg_i + 1 < len(segs):
-                                nxt_st = int(segs[seg_i + 1].get("start") or end)
-                                if nxt_st > st + 1500:
-                                    end = min(end, nxt_st + 150)
-                            dur_ms = end - st
-                        else:
-                            st = st_base
-                            dur_ms = int(seg.get("duration") or 0)
-                        if st < prev_end or dur_ms < 1800 or dur_ms > 12000 or len(txt) < 6:
+    for shard_id in shards:
+        if len(cuts) >= max_clips:
+            break
+        url = f"https://huggingface.co/datasets/espnet/yodas3/resolve/main/data/{lang}/audio/{shard_id:04d}.tar"
+        meta_by_id: dict[str, dict] = {}
+        with urllib.request.urlopen(url, timeout=120) as resp:
+            with tarfile.open(fileobj=resp, mode="r|") as tf:
+                for member in tf:
+                    if len(cuts) >= max_clips:
+                        break
+                    if member.name.endswith(".json"):
+                        meta_by_id[Path(member.name).stem] = json.loads(tf.extractfile(member).read().decode("utf-8"))
+                    elif member.name.endswith((".webm", ".opus", ".m4a", ".mp3", ".wav")):
+                        stem = Path(member.name).stem
+                        meta = meta_by_id.pop(stem, None)
+                        if not meta:
                             continue
-                        prev_end = st + dur_ms + 150
-                        cid = f"yodas3_kn_{stem[:12]}_{seg_i:02d}"
-                        wav_path = wav_dir / f"{cid}.wav"
-                        r = subprocess.run(
-                            [
-                                "ffmpeg", "-y", "-loglevel", "error",
-                                "-ss", f"{st/1000.0:.3f}", "-t", f"{dur_ms/1000.0:.3f}",
-                                "-i", str(src_file), "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le",
-                                str(wav_path),
-                            ],
-                            capture_output=True,
-                        )
-                        if r.returncode != 0 or not wav_path.exists():
-                            continue
-                        rec = Recording.from_file(wav_path, recording_id=cid)
-                        cut = rec.to_cut()
-                        cut.id = cid
-                        cut.supervisions = [
-                            SupervisionSegment(
-                                id=cid, recording_id=cid, start=0.0, duration=cut.duration,
-                                channel=0, text=txt, language="kn",
+                        src_file = tmp_dir / Path(member.name).name
+                        src_file.write_bytes(tf.extractfile(member).read())
+                        segs = meta.get("transcript") or []
+                        prev_end = -1
+                        for seg_i, seg in enumerate(segs):
+                            if len(cuts) >= max_clips:
+                                break
+                            st_base = int(seg.get("start") or 0)
+                            txt = (seg.get("text") or "").replace(">>", " ").strip()
+                            words = seg.get("words") or []
+                            if words:
+                                st = max(0, st_base + int(words[0].get("t") or 0) - 100)
+                                end = st_base + int(words[-1].get("t") or 0) + 550
+                                if seg_i + 1 < len(segs):
+                                    nxt_st = int(segs[seg_i + 1].get("start") or end)
+                                    if nxt_st > st + 1500:
+                                        end = min(end, nxt_st + 150)
+                                dur_ms = end - st
+                            else:
+                                st = st_base
+                                dur_ms = int(seg.get("duration") or 0)
+                            if st < prev_end or dur_ms < 1800 or dur_ms > 12000 or len(txt) < 6:
+                                continue
+                            prev_end = st + dur_ms + 150
+                            cid = f"yodas3_{tag}_{stem[:12]}_{seg_i:02d}"
+                            wav_path = wav_dir / f"{cid}.wav"
+                            af = ["-af", "aresample=8000,aresample=16000,highpass=f=250,lowpass=f=3600"] if resample_8k else []
+                            r = subprocess.run(
+                                [
+                                    "ffmpeg", "-y", "-loglevel", "error",
+                                    "-ss", f"{st/1000.0:.3f}", "-t", f"{dur_ms/1000.0:.3f}",
+                                    "-i", str(src_file), *af, "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le",
+                                    str(wav_path),
+                                ],
+                                capture_output=True,
                             )
-                        ]
-                        cuts.append(cut)
-                    src_file.unlink(missing_ok=True)
+                            if r.returncode != 0 or not wav_path.exists():
+                                continue
+                            rec = Recording.from_file(wav_path, recording_id=cid)
+                            cut = rec.to_cut()
+                            cut.id = cid
+                            cut.supervisions = [
+                                SupervisionSegment(
+                                    id=cid, recording_id=cid, start=0.0, duration=cut.duration,
+                                    channel=0, text=txt, language=lang,
+                                )
+                            ]
+                            cuts.append(cut)
+                        src_file.unlink(missing_ok=True)
     shutil.rmtree(tmp_dir, ignore_errors=True)
     CutSet.from_cuts(cuts).to_file(out_cuts)
     print(f"Saved {len(cuts)} cuts -> {out_cuts}")
+    return len(cuts)
 
 
 def main() -> None:
@@ -170,21 +176,43 @@ def main() -> None:
 
     data_dir = WORK / "data"
     data_dir.mkdir(parents=True, exist_ok=True)
-    all_cuts = data_dir / "yodas3_kn_cuts.jsonl.gz"
-    build_yodas3_cuts(all_cuts, max_clips=1200)
 
+    # 4-Bucket Weighted Multi-Dialect + Cross-Lingual + 8kHz Robustness Mix (all public CC-BY-4.0)
+    # 1) 0.50: Kannada yodas3 (shards 1,2 -> regional/urban/everyday speech)
+    kn_all = data_dir / "yodas3_kn_cuts.jsonl.gz"
+    build_yodas3_cuts(kn_all, lang="kn", shards=(1, 2), max_clips=1400, resample_8k=False)
+
+    # 2) 0.20: Clean formal Kannada replay from shard 0 (dev held-out from shard 0, train from rest)
+    kn_clean = data_dir / "yodas3_kn_clean_cuts.jsonl.gz"
+    build_yodas3_cuts(kn_clean, lang="kn", shards=(0,), max_clips=500, resample_8k=False)
+
+    # 3) 0.15: 8kHz Bluetooth-HFP / noisy telephony Kannada (shard 3)
+    kn_8k = data_dir / "yodas3_kn_8k_cuts.jsonl.gz"
+    build_yodas3_cuts(kn_8k, lang="kn", shards=(3,), max_clips=400, resample_8k=True)
+
+    # 4) 0.15: Bengaluru cross-lingual Dravidian accent replay (ta + te + ml, 0.05 each)
+    mix_weights: dict[str, float] = {}
     from lhotse import CutSet
-    cs = CutSet.from_file(all_cuts)
+    cs_all = CutSet.from_file(kn_all)
+    cs_clean = CutSet.from_file(kn_clean)
     dev_cuts = data_dir / "dev_cuts.jsonl.gz"
-    train_cuts = data_dir / "train_cuts.jsonl.gz"
-    cs.subset(first=100).to_file(dev_cuts)
-    cs.subset(last=max(1, len(cs) - 100)).to_file(train_cuts)
+    train_kn = data_dir / "train_kn_cuts.jsonl.gz"
+    cs_clean.subset(first=min(100, len(cs_clean))).to_file(dev_cuts)
+    cs_clean.subset(last=max(1, len(cs_clean) - 100)).to_file(data_dir / "train_kn_clean_cuts.jsonl.gz")
+    cs_all.to_file(train_kn)
+
+    mix_weights[str(train_kn.resolve())] = 0.50
+    mix_weights[str((data_dir / "train_kn_clean_cuts.jsonl.gz").resolve())] = 0.20
+    mix_weights[str(kn_8k.resolve())] = 0.15
+
+    for xlang in ("ta", "te", "ml"):
+        xcuts = data_dir / f"yodas3_{xlang}_cuts.jsonl.gz"
+        if build_yodas3_cuts(xcuts, lang=xlang, shards=(0,), max_clips=150, resample_8k=False) > 0:
+            mix_weights[str(xcuts.resolve())] = 0.05
 
     mix_json = data_dir / "mix.json"
-    mix_json.write_text(
-        json.dumps({str(train_cuts.resolve()): 1.0}, indent=2) + "\n",
-        encoding="utf-8",
-    )
+    mix_json.write_text(json.dumps(mix_weights, indent=2) + "\n", encoding="utf-8")
+    print("Final weighted MIX_JSON:", json.dumps(mix_weights, indent=2))
 
     exp_dir = WORK / "exp_float"
     qat_dir = WORK / "exp_qat"
