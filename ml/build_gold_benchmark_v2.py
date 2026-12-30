@@ -181,7 +181,7 @@ def cmd_ingest_existing(conn: sqlite3.Connection, manifest: Path) -> None:
     print(f"Ingested {len(rows)} rows -> PENDING={kept}, DROPPED_PREFILTER={dropped}")
 
 
-def cmd_pull_yodas3(conn: sqlite3.Connection, out_dir: Path, limit: int) -> None:
+def cmd_pull_yodas3(conn: sqlite3.Connection, out_dir: Path, limit: int, shards: str = "0", split_name: str = "unseen_yodas3_kn") -> None:
     import shutil
     import tarfile
     import tempfile
@@ -192,78 +192,90 @@ def cmd_pull_yodas3(conn: sqlite3.Connection, out_dir: Path, limit: int) -> None
 
     wav_dir = out_dir / "wavs" / "yodas3"
     wav_dir.mkdir(parents=True, exist_ok=True)
-    url = "https://huggingface.co/datasets/espnet/yodas3/resolve/main/data/kn/audio/0000.tar"
-    req = urllib.request.Request(url)
+    shard_ids = [int(s.strip()) for s in shards.split(",") if s.strip()]
+
+    # Track existing video stems so train & benchmark splits never share a speaker/video
+    existing_stems = {
+        r[0].split("_")[2]
+        for r in conn.execute("SELECT clip_id FROM clips WHERE source='yodas3'").fetchall()
+        if len(r[0].split("_")) >= 4
+    }
 
     added = 0
-    meta_by_id: dict[str, dict[str, Any]] = {}
-    with tempfile.TemporaryDirectory() as tmpdir, urllib.request.urlopen(req, timeout=60) as resp:
-        with tarfile.open(fileobj=resp, mode="r|") as tf:
-            for member in tf:
-                if added >= limit:
-                    break
-                if member.name.endswith(".json"):
-                    stem = Path(member.name).stem
-                    meta_by_id[stem] = json.loads(tf.extractfile(member).read().decode("utf-8"))
-                elif member.name.endswith((".webm", ".opus", ".m4a", ".mp3", ".wav")):
-                    stem = Path(member.name).stem
-                    meta = meta_by_id.pop(stem, None)
-                    if not meta:
-                        continue
-                    segs = meta.get("transcript") or []
-                    chosen = []
-                    prev_end = -1
-                    for seg_idx, seg in enumerate(segs):
-                        st_base = int(seg.get("start") or 0)
-                        txt = (seg.get("text") or "").replace(">>", " ").strip()
-                        words = seg.get("words") or []
-                        if words:
-                            st = max(0, st_base + int(words[0].get("t") or 0) - 100)
-                            end = st_base + int(words[-1].get("t") or 0) + 550
-                            if seg_idx + 1 < len(segs):
-                                nxt_st = int(segs[seg_idx + 1].get("start") or end)
-                                if nxt_st > st + 1500:
-                                    end = min(end, nxt_st + 150)
-                            dur_ms = end - st
-                        else:
-                            st = st_base
-                            dur_ms = int(seg.get("duration") or 0)
-                        if st < prev_end or dur_ms < 1800 or dur_ms > 12000:
+    for shard_id in shard_ids:
+        if added >= limit:
+            break
+        url = f"https://huggingface.co/datasets/espnet/yodas3/resolve/main/data/kn/audio/{shard_id:04d}.tar"
+        req = urllib.request.Request(url)
+        meta_by_id: dict[str, dict[str, Any]] = {}
+        with tempfile.TemporaryDirectory() as tmpdir, urllib.request.urlopen(req, timeout=120) as resp:
+            with tarfile.open(fileobj=resp, mode="r|") as tf:
+                for member in tf:
+                    if added >= limit:
+                        break
+                    if member.name.endswith(".json"):
+                        stem = Path(member.name).stem
+                        meta_by_id[stem] = json.loads(tf.extractfile(member).read().decode("utf-8"))
+                    elif member.name.endswith((".webm", ".opus", ".m4a", ".mp3", ".wav")):
+                        stem = Path(member.name).stem
+                        meta = meta_by_id.pop(stem, None)
+                        if not meta or stem[:12] in existing_stems:
                             continue
-                        if len(txt) < 8 or not re.search(r"[\u0C80-\u0CFF]", txt):
+                        segs = meta.get("transcript") or []
+                        chosen = []
+                        prev_end = -1
+                        for seg_idx, seg in enumerate(segs):
+                            st_base = int(seg.get("start") or 0)
+                            txt = (seg.get("text") or "").replace(">>", " ").strip()
+                            words = seg.get("words") or []
+                            if words:
+                                st = max(0, st_base + int(words[0].get("t") or 0) - 100)
+                                end = st_base + int(words[-1].get("t") or 0) + 550
+                                if seg_idx + 1 < len(segs):
+                                    nxt_st = int(segs[seg_idx + 1].get("start") or end)
+                                    if nxt_st > st + 1500:
+                                        end = min(end, nxt_st + 150)
+                                dur_ms = end - st
+                            else:
+                                st = st_base
+                                dur_ms = int(seg.get("duration") or 0)
+                            if st < prev_end or dur_ms < 1800 or dur_ms > 12000:
+                                continue
+                            if len(txt) < 8 or not re.search(r"[\u0C80-\u0CFF]", txt):
+                                continue
+                            chosen.append((st / 1000.0, dur_ms / 1000.0, txt))
+                            prev_end = st + dur_ms + 150
+                            if len(chosen) >= 8:  # cap per video for speaker diversity
+                                break
+                        if not chosen:
                             continue
-                        chosen.append((st / 1000.0, dur_ms / 1000.0, txt))
-                        prev_end = st + dur_ms + 150
-                        if len(chosen) >= 8:  # cap per video for speaker diversity
-                            break
-                    if not chosen:
-                        continue
-                    src_file = Path(tmpdir) / Path(member.name).name
-                    src_file.write_bytes(tf.extractfile(member).read())
-                    for seg_i, (st_s, dur_s, txt) in enumerate(chosen):
-                        if added >= limit:
-                            break
-                        clip_id = f"yodas3_kn_{stem[:12]}_{seg_i:02d}"
-                        wav_path = wav_dir / f"{clip_id}.wav"
-                        r = subprocess.run(
-                            [ffmpeg, "-y", "-loglevel", "error", "-ss", f"{st_s:.3f}", "-t", f"{dur_s:.3f}",
-                             "-i", str(src_file), "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(wav_path)],
-                            capture_output=True,
-                        )
-                        if r.returncode != 0 or not wav_path.exists():
-                            continue
-                        dialect_tag = classify_dialect_tag(txt)
-                        conn.execute(
-                            """
-                            INSERT OR IGNORE INTO clips
-                            (clip_id, source, split, district, duration_sec, wav_path, raw_ref, norm_ref, status, updated_at)
-                            VALUES (?, 'yodas3', 'unseen_yodas3_kn', ?, ?, ?, ?, ?, 'PENDING', ?)
-                            """,
-                            (clip_id, dialect_tag, dur_s, str(wav_path), txt, eval_normalize_kn(txt), time.time()),
-                        )
-                        added += 1
-                    conn.commit()
-    print(f"Pulled {added} unseen espnet/yodas3 (kn, CC-BY-4.0) clips.")
+                        src_file = Path(tmpdir) / Path(member.name).name
+                        src_file.write_bytes(tf.extractfile(member).read())
+                        for seg_i, (st_s, dur_s, txt) in enumerate(chosen):
+                            if added >= limit:
+                                break
+                            clip_id = f"yodas3_kn_{stem[:12]}_{seg_i:02d}"
+                            wav_path = wav_dir / f"{clip_id}.wav"
+                            r = subprocess.run(
+                                [ffmpeg, "-y", "-loglevel", "error", "-ss", f"{st_s:.3f}", "-t", f"{dur_s:.3f}",
+                                 "-i", str(src_file), "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(wav_path)],
+                                capture_output=True,
+                            )
+                            if r.returncode != 0 or not wav_path.exists():
+                                continue
+                            dialect_tag = classify_dialect_tag(txt)
+                            conn.execute(
+                                """
+                                INSERT OR IGNORE INTO clips
+                                (clip_id, source, split, district, duration_sec, wav_path, raw_ref, norm_ref, status, updated_at)
+                                VALUES (?, 'yodas3', ?, ?, ?, ?, ?, ?, 'PENDING', ?)
+                                """,
+                                (clip_id, split_name, dialect_tag, dur_s, str(wav_path), txt, eval_normalize_kn(txt), time.time()),
+                            )
+                            added += 1
+                        existing_stems.add(stem[:12])
+                        conn.commit()
+    print(f"Pulled {added} espnet/yodas3 (kn, CC-BY-4.0) clips from shards [{shards}] into split '{split_name}'.")
 
 
 def cmd_run_tinyasr(conn: sqlite3.Connection, tinyasr_dir: Path, batch_size: int) -> None:
@@ -464,6 +476,8 @@ def main() -> None:
     s1.add_argument("--manifest", type=Path, default=DEFAULT_SRC_MANIFEST)
     s2 = sub.add_parser("pull-yodas3")
     s2.add_argument("--limit", type=int, default=200)
+    s2.add_argument("--shards", type=str, default="0")
+    s2.add_argument("--split", type=str, default="unseen_yodas3_kn")
     s3 = sub.add_parser("run-tinyasr")
     s3.add_argument("--tinyasr-dir", type=Path, default=DEFAULT_TINYASR_DIR)
     s3.add_argument("--batch-size", type=int, default=200)
@@ -476,7 +490,7 @@ def main() -> None:
     if args.cmd == "ingest-existing":
         cmd_ingest_existing(conn, args.manifest)
     elif args.cmd == "pull-yodas3":
-        cmd_pull_yodas3(conn, args.out_dir, args.limit)
+        cmd_pull_yodas3(conn, args.out_dir, args.limit, args.shards, args.split)
     elif args.cmd == "run-tinyasr":
         cmd_run_tinyasr(conn, args.tinyasr_dir, args.batch_size)
     elif args.cmd == "verify-llm":
