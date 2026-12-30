@@ -206,6 +206,18 @@ impl AsrEngine {
 pub struct AsrRuntime(Arc<Mutex<Option<AsrEngine>>>);
 
 impl AsrRuntime {
+    /// Drops the loaded ONNX engine to reclaim RAM while idle (Issue #4).
+    pub fn unload(&self) -> bool {
+        if let Ok(mut slot) = self.0.lock() {
+            return slot.take().is_some();
+        }
+        false
+    }
+
+    pub fn is_loaded(&self) -> bool {
+        self.0.lock().map(|slot| slot.is_some()).unwrap_or(false)
+    }
+
     pub fn warm_up(&self, assets: &AsrAssets) {
         if !has_onnx_graphs(&assets.model_dir) {
             return;
@@ -1164,5 +1176,13 @@ mod tests {
         let mut pure_loop = vec![55, 55, 55];
         assert!(trim_trailing_repetition_loop(&mut pure_loop, 3));
         assert!(pure_loop.is_empty());
+    }
+
+    #[test]
+    fn unload_clears_empty_runtime_cleanly() {
+        let rt = AsrRuntime::default();
+        assert!(!rt.is_loaded());
+        assert!(!rt.unload());
+        assert!(!rt.is_loaded());
     }
 }

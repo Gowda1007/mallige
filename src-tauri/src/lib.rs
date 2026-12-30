@@ -370,6 +370,11 @@ fn get_system_resources() -> SystemResources {
 }
 
 #[tauri::command]
+fn unload_asr_model(runtime: tauri::State<'_, asr::AsrRuntime>) -> bool {
+    runtime.unload()
+}
+
+#[tauri::command]
 fn undo_last_dictation(
     app: AppHandle,
     fsm: tauri::State<'_, DictationFsmState>,
@@ -1176,7 +1181,8 @@ pub fn run() {
             hotkey_release,
             get_dictation_fsm_state,
             undo_last_dictation,
-            get_system_resources
+            get_system_resources,
+            unload_asr_model
         ])
         .setup(|app| {
             app.manage(typing_engine::TypingEngineState::default());

@@ -1142,7 +1142,7 @@ function App() {
               </div>
               <div className="font-item">
                 <div>
-                  <strong>{t.micPermissionTitle} ({micPermission})</strong>
+                  <strong>{t.micPermissionTitle} ({micPermission === "unknown" ? t.micPermUnknown : micPermission})</strong>
                   <small>{t.micPermissionSub}</small>
                 </div>
                 <div className="font-actions">
@@ -1516,7 +1516,7 @@ function App() {
       )}
 
       {error && <p className="error-message" role="alert">{error}</p>}
-      <footer><span className="footer-flower" aria-hidden="true">✿</span> Phone audio is relayed securely; Mallige transcribes it on this PC.</footer>
+      <footer><span className="footer-flower" aria-hidden="true">✿</span> {t.footerPrivacy}</footer>
     </main>
   );
 }

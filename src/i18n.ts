@@ -102,6 +102,8 @@ export interface UiStrings {
   intensityVivid: string;
   micPermissionTitle: string;
   micPermissionSub: string;
+  micPermUnknown: string;
+  footerPrivacy: string;
   requestAccess: string;
   openMicSettings: string;
   importFontBtn: string;
@@ -248,6 +250,8 @@ export const UI_COPY: Record<ResolvedUiLang, UiStrings> = {
     intensityVivid: "Vivid",
     micPermissionTitle: "Mic Permission",
     micPermissionSub: "Allow mic in OS Privacy Settings.",
+    micPermUnknown: "unknown",
+    footerPrivacy: "Phone audio is relayed securely; Mallige transcribes it on this PC.",
     requestAccess: "Request Access",
     openMicSettings: "Open Mic Settings",
     importFontBtn: "Import .ttf / .otf / .zip",
@@ -392,6 +396,8 @@ export const UI_COPY: Record<ResolvedUiLang, UiStrings> = {
     intensityVivid: "ತೀವ್ರ",
     micPermissionTitle: "ಮೈಕ್ ಅನುಮತಿ",
     micPermissionSub: "OS ಸೆಟ್ಟಿಂಗ್‌ಗಳಲ್ಲಿ ಮೈಕ್ ಅನುಮತಿ ನೀಡಿ.",
+    micPermUnknown: "ತಿಳಿದಿಲ್ಲ",
+    footerPrivacy: "ಫೋನ್ ಆಡಿಯೊ ಸುರಕ್ಷಿತವಾಗಿ ರವಾನೆಯಾಗುತ್ತದೆ; ಮಲ್ಲಿಗೆ ಈ ಪಿಸಿಯಲ್ಲಿ ಪಠ್ಯಕ್ಕೆ ಪರಿವರ್ತಿಸುತ್ತದೆ.",
     requestAccess: "ಅನುಮತಿ ಕೇಳಿ",
     openMicSettings: "ಮೈಕ್ ಸೆಟ್ಟಿಂಗ್‌ ತೆರೆಯಿರಿ",
     importFontBtn: ".ttf / .otf / .zip ಆಮದು ಮಾಡಿ",
