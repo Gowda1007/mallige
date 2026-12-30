@@ -74,7 +74,8 @@ def load_dotenv(env_path: Path = ROOT / ".env") -> None:
 def eval_normalize_kn(text: str) -> str:
     """Normalize Kannada text for fair spoken-form WER/CER comparison."""
     s = (text or "").replace("\u200c", "").replace("\u200d", "").strip()
-    s = re.sub(r"[.,?!:;\"'()\[\]—\-]+", " ", s)
+    # Strip punctuation except '.' or ':' between digits (e.g. 12.8, 8:30)
+    s = re.sub(r"(?<!\d)[.,?!:;\"'()\[\]—\-]+|[.,?!:;\"'()\[\]—\-]+(?!\d)", " ", s)
     for k, v in _UNITS_MAP.items():
         s = re.sub(rf"\b{re.escape(k)}\b", v, s, flags=re.IGNORECASE)
     tokens = [_NUM_MAP.get(tok, tok) for tok in s.split()]
@@ -164,44 +165,76 @@ def cmd_ingest_existing(conn: sqlite3.Connection, manifest: Path) -> None:
 
 
 def cmd_pull_yodas3(conn: sqlite3.Connection, out_dir: Path, limit: int) -> None:
-    try:
-        from datasets import Audio, load_dataset
-        import soundfile as sf
-    except ImportError as exc:
-        raise SystemExit(f"Install datasets + soundfile first: {exc}")
+    import shutil
+    import tarfile
+    import tempfile
+
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise SystemExit("ffmpeg not found on PATH")
 
     wav_dir = out_dir / "wavs" / "yodas3"
     wav_dir.mkdir(parents=True, exist_ok=True)
-    ds = load_dataset("espnet/yodas3", "kn", split="train", streaming=True)
-    ds = ds.cast_column("audio", Audio(sampling_rate=16000))
+    url = "https://huggingface.co/datasets/espnet/yodas3/resolve/main/data/kn/audio/0000.tar"
+    req = urllib.request.Request(url)
 
     added = 0
-    for idx, ex in enumerate(ds):
-        if added >= limit:
-            break
-        audio = ex["audio"]
-        arr = audio["array"]
-        sr = int(audio["sampling_rate"])
-        dur = len(arr) / max(sr, 1)
-        txt = (ex.get("text") or ex.get("utterance") or "").strip()
-        if dur < 1.5 or dur > 15.0 or len(txt) < 8 or not re.search(r"[\u0C80-\u0CFF]", txt):
-            continue
-        clip_id = f"yodas3_kn_{idx:06d}"
-        wav_path = wav_dir / f"{clip_id}.wav"
-        if not wav_path.exists():
-            sf.write(str(wav_path), arr, sr, subtype="PCM_16")
-        conn.execute(
-            """
-            INSERT OR IGNORE INTO clips
-            (clip_id, source, split, district, duration_sec, wav_path, raw_ref, norm_ref, status, updated_at)
-            VALUES (?, 'yodas3', 'unseen_yodas3_kn', 'Pan-Karnataka-YT', ?, ?, ?, ?, 'PENDING', ?)
-            """,
-            (clip_id, dur, str(wav_path), txt, eval_normalize_kn(txt), time.time()),
-        )
-        added += 1
-        if added % 25 == 0:
-            conn.commit()
-    conn.commit()
+    meta_by_id: dict[str, dict[str, Any]] = {}
+    with tempfile.TemporaryDirectory() as tmpdir, urllib.request.urlopen(req, timeout=60) as resp:
+        with tarfile.open(fileobj=resp, mode="r|") as tf:
+            for member in tf:
+                if added >= limit:
+                    break
+                if member.name.endswith(".json"):
+                    stem = Path(member.name).stem
+                    meta_by_id[stem] = json.loads(tf.extractfile(member).read().decode("utf-8"))
+                elif member.name.endswith((".webm", ".opus", ".m4a", ".mp3", ".wav")):
+                    stem = Path(member.name).stem
+                    meta = meta_by_id.pop(stem, None)
+                    if not meta:
+                        continue
+                    segs = meta.get("transcript") or []
+                    chosen = []
+                    prev_end = -1
+                    for seg in segs:
+                        st = int(seg.get("start") or 0)
+                        dur_ms = int(seg.get("duration") or 0)
+                        txt = (seg.get("text") or "").strip()
+                        if st < prev_end or dur_ms < 2000 or dur_ms > 12000:
+                            continue
+                        if len(txt) < 8 or not re.search(r"[\u0C80-\u0CFF]", txt):
+                            continue
+                        chosen.append((st / 1000.0, dur_ms / 1000.0, txt))
+                        prev_end = st + dur_ms + 300
+                        if len(chosen) >= 8:  # cap per video for speaker diversity
+                            break
+                    if not chosen:
+                        continue
+                    src_file = Path(tmpdir) / Path(member.name).name
+                    src_file.write_bytes(tf.extractfile(member).read())
+                    for seg_i, (st_s, dur_s, txt) in enumerate(chosen):
+                        if added >= limit:
+                            break
+                        clip_id = f"yodas3_kn_{stem[:12]}_{seg_i:02d}"
+                        wav_path = wav_dir / f"{clip_id}.wav"
+                        if not wav_path.exists():
+                            r = subprocess.run(
+                                [ffmpeg, "-y", "-loglevel", "error", "-ss", f"{st_s:.3f}", "-t", f"{dur_s:.3f}",
+                                 "-i", str(src_file), "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(wav_path)],
+                                capture_output=True,
+                            )
+                            if r.returncode != 0 or not wav_path.exists():
+                                continue
+                        conn.execute(
+                            """
+                            INSERT OR IGNORE INTO clips
+                            (clip_id, source, split, district, duration_sec, wav_path, raw_ref, norm_ref, status, updated_at)
+                            VALUES (?, 'yodas3', 'unseen_yodas3_kn', 'Pan-Karnataka-YT', ?, ?, ?, ?, 'PENDING', ?)
+                            """,
+                            (clip_id, dur_s, str(wav_path), txt, eval_normalize_kn(txt), time.time()),
+                        )
+                        added += 1
+                    conn.commit()
     print(f"Pulled {added} unseen espnet/yodas3 (kn, CC-BY-4.0) clips.")
 
 
@@ -290,16 +323,14 @@ def _call_gemini(key: str, model: str, user_msg: str) -> dict[str, Any]:
 
 
 def cmd_verify_llm(conn: sqlite3.Connection, max_clips: int) -> None:
+    # Restrict Kannada dialect auditing to Kannada-capable models only (per AGENTS.md).
+    # Avoid Groq / OpenRouter generic free routers for Kannada text judgment.
     providers: list[tuple[str, Any]] = []
-    if os.getenv("GEMINI_API_KEY"):
-        providers.append(("gemini", lambda m: _call_gemini(os.environ["GEMINI_API_KEY"], "gemini-2.5-flash-lite", m)))
-    if os.getenv("GROQ_API_KEY"):
-        providers.append(("groq", lambda m: _call_openai_compat("https://api.groq.com/openai/v1/chat/completions", os.environ["GROQ_API_KEY"], "qwen/qwen3-32b", m)))
-    if os.getenv("OPENROUTER_API_KEY"):
-        providers.append(("openrouter", lambda m: _call_openai_compat("https://openrouter.ai/api/v1/chat/completions", os.environ["OPENROUTER_API_KEY"], "openrouter/free", m)))
+    if os.getenv("VAAYA_API_KEY"):
+        providers.append(("vaaya_gemma", lambda m: _call_openai_compat("https://vaaya.ai/api/llm/v1/chat/completions", os.environ["VAAYA_API_KEY"], "google/gemma-4-26b-a4b-it:free", m)))
 
     if not providers:
-        raise SystemExit("No free LLM API keys found in environment/.env")
+        raise SystemExit("No Kannada-capable free LLM keys found (GEMINI_API_KEY / VAAYA_API_KEY)")
 
     rows = conn.execute(
         "SELECT clip_id, source, district, raw_ref, hyp_tinyasr FROM clips WHERE status='NEEDS_LLM' LIMIT ?",

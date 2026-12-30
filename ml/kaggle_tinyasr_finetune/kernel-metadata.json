@@ -1,0 +1,15 @@
+{
+  "id": "nithyanandagowdahg/mallige-tinyasr-kn-finetune",
+  "title": "mallige-tinyasr-kn-finetune",
+  "code_file": "train_tinyasr_kn.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "dataset_sources": [],
+  "competition_sources": [],
+  "kernel_sources": [],
+  "model_sources": []
+}
