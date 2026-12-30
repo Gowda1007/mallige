@@ -33,40 +33,28 @@ pub fn is_word_or_dtp_process(process_name: &str) -> bool {
         || lower.contains("wps")
 }
 
-pub fn detected_nudi_font_id() -> &'static str {
-    static NUDI_FONT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    NUDI_FONT.get_or_init(|| {
-        let report = crate::fonts::scan_font_status();
-        if let Some(f) = report
-            .families
-            .iter()
-            .find(|f| f.installed && f.id.starts_with("nudi"))
-        {
-            return f.id.clone();
-        }
-        if let Some(f) = report
-            .families
-            .iter()
-            .find(|f| f.installed && f.id != "noto")
-        {
-            return f.id.clone();
-        }
-        "nudi".to_owned()
-    })
+pub fn detected_nudi_font_id() -> String {
+    let report = crate::fonts::scan_font_status();
+    if let Some(f) = report
+        .families
+        .iter()
+        .find(|f| f.installed && f.id.starts_with("nudi"))
+    {
+        return f.id.clone();
+    }
+    if let Some(f) = report
+        .families
+        .iter()
+        .find(|f| f.installed && f.id != "noto")
+    {
+        return f.id.clone();
+    }
+    "nudi".to_owned()
 }
 
-pub fn recommend_script_for_app(process_name: &str, lang_id: u16) -> (&'static str, String) {
+pub fn recommend_script_for_app(process_name: &str, _lang_id: u16) -> (&'static str, String) {
     if is_legacy_dtp_process(process_name) {
-        return ("nudi", detected_nudi_font_id().to_owned());
-    }
-    let lower = process_name.to_ascii_lowercase();
-    if (lower.contains("winword") || lower.contains("soffice") || lower.contains("wps"))
-        && (lang_id & 0x03FF) != 0x4B
-    {
-        let rec = detected_nudi_font_id();
-        if rec.starts_with("nudi") {
-            return ("nudi", rec.to_owned());
-        }
+        return ("nudi", detected_nudi_font_id());
     }
     ("unicode", "unicode".to_owned())
 }
@@ -220,5 +208,11 @@ mod tests {
     fn describes_kannada_and_english_hkls() {
         assert!(describe_hkl(0x044B).contains("Kannada"));
         assert!(describe_hkl(0x0409).contains("English"));
+    }
+
+    #[test]
+    fn word_defaults_to_unicode_and_dtp_recommends_nudi() {
+        assert_eq!(recommend_script_for_app("WINWORD.EXE", 0x0409).0, "unicode");
+        assert_eq!(recommend_script_for_app("CorelDRW.exe", 0x0409).0, "nudi");
     }
 }

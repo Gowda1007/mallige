@@ -118,9 +118,9 @@ def main() -> None:
             cfg["tokenizer"] = {
                 "dir": tok_dir,
                 "type": tok_type,
-                "model_path": str(extract_dir / os.path.basename(kn_tok.get("model_path", "tokenizer.model"))),
-                "vocab_path": str(extract_dir / os.path.basename(kn_tok.get("vocab_path", "vocab.txt"))),
-                "spe_tokenizer_vocab": str(extract_dir / os.path.basename(kn_tok.get("spe_tokenizer_vocab", "tokenizer.vocab"))),
+                "model_path": str(extract_dir / os.path.basename(kn_tok.get("model_path", "tokenizer.model")).removeprefix("nemo:")),
+                "vocab_path": str(extract_dir / os.path.basename(kn_tok.get("vocab_path", "vocab.txt")).removeprefix("nemo:")),
+                "spe_tokenizer_vocab": str(extract_dir / os.path.basename(kn_tok.get("spe_tokenizer_vocab", "tokenizer.vocab")).removeprefix("nemo:")),
             }
             print(f"[load] Patched tokenizer config: {cfg['tokenizer']}", flush=True)
         patched_cfg = WORK_DIR / "model_config_patched.yaml"

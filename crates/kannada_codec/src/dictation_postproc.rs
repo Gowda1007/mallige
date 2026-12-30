@@ -134,7 +134,34 @@ pub fn post_process_dictation(raw: &str, opts: PostProcOptions) -> String {
             .join("\n");
     }
 
-    text.trim().to_string()
+    let mut result = text.trim().to_string();
+    // Auto-append '?' for clear Kannada question cues when no ending punctuation exists.
+    if !result.is_empty()
+        && !matches!(
+            result.chars().last(),
+            Some('.' | '?' | '!' | '।' | ',' | ';' | ':')
+        )
+    {
+        let q_words = [
+            "ಯಾರು",
+            "ಏನು",
+            "ಎಲ್ಲಿ",
+            "ಯಾವಾಗ",
+            "ಯಾಕೆ",
+            "ಹೇಗೆ",
+            "ಎಷ್ಟು",
+            "ಹೌದಾ",
+            "ಗೊತ್ತಾ",
+            "ಇದೆಯಾ",
+            "ಅಲ್ವಾ",
+            "ಬರ್ತೀಯಾ",
+            "ಮಾಡ್ತೀಯಾ",
+        ];
+        if result.split_whitespace().any(|w| q_words.contains(&w)) {
+            result.push('?');
+        }
+    }
+    result
 }
 
 #[cfg(test)]
@@ -193,5 +220,17 @@ mod tests {
             },
         );
         assert_eq!(nl, "ನಮಸ್ಕಾರ\n(Amazon) Flipkart।");
+    }
+
+    #[test]
+    fn appends_question_mark_for_clear_kannada_questions() {
+        assert_eq!(
+            post_process_dictation("ನೀವು ಎಲ್ಲಿ ಹೋಗುತ್ತಿದ್ದೀರಿ", PostProcOptions::default()),
+            "ನೀವು ಎಲ್ಲಿ ಹೋಗುತ್ತಿದ್ದೀರಿ?"
+        );
+        assert_eq!(
+            post_process_dictation("ಇದು ಚೆನ್ನಾಗಿದೆ.", PostProcOptions::default()),
+            "ಇದು ಚೆನ್ನಾಗಿದೆ."
+        );
     }
 }

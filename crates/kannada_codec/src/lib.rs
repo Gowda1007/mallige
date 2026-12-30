@@ -903,6 +903,25 @@ mod tests {
         assert_eq!(nudi_to_unicode(&unicode_to_nudi("೧೨°")), "೧೨°");
         assert_eq!(match_font_to_legacy_id("NUDI 02 K.TTF"), Some("nudi01e"));
         assert_eq!(match_font_to_legacy_id("Nudi 05 e.ttf"), Some("nudi5"));
+
+        // Golden conjunct/reph/dialect round-trip suite
+        let golden = [
+            "ಕರ್ನಾಟಕ ಸರ್ಕಾರದ ಆದೇಶ",
+            "ಶ್ರೀಕ್ಷೇತ್ರ ಧರ್ಮಸ್ಥಳ",
+            "ವಿಜ್ಞಾನ ಮತ್ತು ತಂತ್ರಜ್ಞಾನ",
+            "ಬೆಂಗಳೂರು ಮೈಸೂರು ಹುಬ್ಬಳ್ಳಿ",
+            "ಕಾರ್ಯಕ್ರಮದ ಅಧ್ಯಕ್ಷತೆ",
+            "ರಕ್ತದೊತ್ತಡದ ಪರೀಕ್ಷೆ",
+            "ಚಲೋ ಐತಿ ಬ್ಯಾರೆ ಊರು",
+        ];
+        for phrase in golden {
+            let encoded = unicode_to_nudi(phrase);
+            let decoded = nudi_to_unicode(&encoded);
+            assert_eq!(
+                decoded, phrase,
+                "round-trip mismatch for '{phrase}' (nudi='{encoded}')"
+            );
+        }
         assert_eq!(match_font_to_legacy_id("NudiWeb.ttf"), Some("nudi"));
         assert_eq!(
             match_font_to_legacy_id("SHREE-KAN-0850"),
