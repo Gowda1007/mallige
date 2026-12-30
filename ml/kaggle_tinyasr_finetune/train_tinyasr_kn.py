@@ -32,12 +32,32 @@ def run(cmd: list[str], env: dict[str, str] | None = None, cwd: Path | None = No
 
 
 def install_deps() -> Path:
+    import re
+    import torch
+
     run(["pip", "install", "-q", "huggingface_hub", "safetensors", "sentencepiece", "soundfile", "lhotse", "tensorboard"])
-    # Install k2 matching Kaggle PyTorch/CUDA build if not already present
+    # Install CUDA k2 wheel matching Kaggle's exact PyTorch + CUDA build
+    need_k2 = False
     try:
-        import k2  # noqa: F401
+        import _k2  # noqa: F401
     except ImportError:
-        run(["pip", "install", "-q", "k2"])
+        need_k2 = True
+
+    if need_k2:
+        tv = torch.__version__.split("+")[0]
+        cu = (torch.version.cuda or "12.4").strip()
+        index_html = urllib.request.urlopen("https://k2-fsa.github.io/k2/cuda.html", timeout=30).read().decode("utf-8", errors="replace")
+        # Prefer exact torch+cuda match for cp313; fall back to torch match
+        m = re.findall(rf"href=[\"']([^\"']*cuda{re.escape(cu)}\.torch{re.escape(tv)}-cp313[^\"']+\.whl)[\"']", index_html)
+        if not m:
+            m = re.findall(rf"href=[\"']([^\"']*torch{re.escape(tv)}-cp313[^\"']+\.whl)[\"']", index_html)
+        if m:
+            whl_url = m[0] if m[0].startswith("http") else f"https://k2-fsa.github.io/k2/{m[0].lstrip('/')}"
+            run(["pip", "install", "-q", "--force-reinstall", "--no-deps", whl_url])
+        else:
+            run(["pip", "install", "-q", "--force-reinstall", "k2", "-f", "https://k2-fsa.github.io/k2/cuda.html"])
+        import _k2  # noqa: F401
+        print("Verified _k2 CUDA import OK for torch", tv, "cuda", cu)
 
     icefall_dir = WORK / "icefall"
     if not icefall_dir.exists():
