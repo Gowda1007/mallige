@@ -32,3 +32,20 @@ PROGRESS.md
 *.swo
 Thumbs.db
 .DS_Store
+
+# Local one-off ML review/preview/runner scratch files
+/ml/asr_test_server.py
+/ml/asr_test_ui.html
+/ml/cluster_labeler_server.py
+/ml/cluster_labeler_ui.html
+/ml/build_*_preview.py
+/ml/build_review_html.py
+/ml/create_local_audio_review.py
+/ml/extend_local_audio_duration_sample.py
+/ml/run_all_v3_resume.bat
+/ml/run_all_v3_resume.ps1
+/ml/run_v3_build_and_verify.ps1
+/ml/run_v3_local_model_sweep.ps1
+/ml/kaggle_export_recovery/
+/ml/kaggle_output/multi_accent_unprompted.json
+/ml/kernel-metadata.json
