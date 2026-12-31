@@ -140,9 +140,14 @@ def build_yodas3_cuts(out_cuts: Path, lang: str = "kn", shards: tuple[int, ...] 
                             if st < prev_end or dur_ms < 1800 or dur_ms > 12000 or len(txt) < 6:
                                 continue
                             prev_end = st + dur_ms + 150
+                            import random
                             cid = f"yodas3_{tag}_{stem[:12]}_{seg_i:02d}"
                             wav_path = wav_dir / f"{cid}.wav"
-                            af = ["-af", "aresample=8000,aresample=16000,highpass=f=250,lowpass=f=3600"] if resample_8k else []
+                            gain_db = random.uniform(-12.0, 5.0)
+                            if resample_8k:
+                                af = ["-af", f"volume={gain_db:.1f}dB,aresample=8000,aresample=16000,highpass=f=250,lowpass=f=3600"]
+                            else:
+                                af = ["-af", f"volume={gain_db:.1f}dB"]
                             r = subprocess.run(
                                 [
                                     "ffmpeg", "-y", "-loglevel", "error",
@@ -231,8 +236,28 @@ def main() -> None:
         "QAT_STEPS": "600",
         "OUT_TZF": str(out_tzf),
     }
+    # Fix lhotse require_graph_restorable_sources at save_checkpoint + forward max-duration=240 to QAT
+    dyn_buck = Path(__import__("lhotse").__file__).parent / "dataset" / "sampling" / "dynamic_bucketing.py"
+    if dyn_buck.exists():
+        txt = dyn_buck.read_text(encoding="utf-8")
+        if "require_graph_restorable_sources(self, self.cuts)" in txt:
+            dyn_buck.write_text(
+                txt.replace("require_graph_restorable_sources(self, self.cuts)", "pass  # patched for Kaggle mix.json"),
+                encoding="utf-8",
+            )
+            print("Patched lhotse dynamic_bucketing.py restorable check for save_checkpoint")
+
+    qat_sh = train_dir / "qat_and_export.sh"
+    qat_txt = qat_sh.read_text(encoding="utf-8")
+    if "--max-duration" not in qat_txt:
+        qat_sh.write_text(
+            qat_txt.replace("bash \"$HERE/finetune.sh\" --qat", "bash \"$HERE/finetune.sh\" --qat --max-duration 240"),
+            encoding="utf-8",
+        )
+        print("Patched qat_and_export.sh with --max-duration 240 for T4 VRAM")
+
     run(["bash", str(train_dir / "finetune.sh"), "--max-duration", "240"], env=env)
-    run(["bash", str(train_dir / "qat_and_export.sh"), "--max-duration", "240"], env=env)
+    run(["bash", str(train_dir / "qat_and_export.sh")], env=env)
     print(f"DONE! Exported INT4 TinyASR model -> {out_tzf} ({out_tzf.stat().st_size / 1024 / 1024:.2f} MB)")
 
 

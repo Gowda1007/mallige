@@ -108,12 +108,41 @@ class IndicConformerCTC:
         return "".join(pieces).replace("▁", " ").strip()
 
 
+_ALIAS_MAP = {
+    "Bijapur": "Vijayapura",
+    "Gulbarga": "Kalaburagi",
+    "Belgaum": "Belagavi",
+    "Bellary": "Ballari",
+    "Shimoga": "Shivamogga",
+    "Tumkur": "Tumakuru",
+    "Mysore": "Mysuru",
+    "Bangalore Rural": "Bengaluru Rural",
+}
+_NEWS_MARKERS = ("ಬ್ರೇಕಿಂಗ್ ನ್ಯೂಸ್", "ನಮಸ್ಕಾರ ವೀಕ್ಷಕರೇ", "ಪ್ರಮುಖ ಸುದ್ದಿಗಳು", "ನೇರ ಪ್ರಸಾರ", "ಪಬ್ಲಿಕ್ ಟಿವಿ", "ಟಿವಿ9")
+_PHONETIC_TRANS = str.maketrans({"ೆ": "ಿ", "ಟ": "ತ", "ಡ": "ದ", "ಳ": "ಲ", "ಶ": "ಸ", "ಷ": "ಸ"})
+
+
+def canonical_district(name: str) -> str:
+    return _ALIAS_MAP.get(name.strip(), name.strip() or "unknown")
+
+
+def phonetic_norm_kn(text: str) -> str:
+    return text.translate(_PHONETIC_TRANS)
+
+
 def fts_word_exists(fts_conn: sqlite3.Connection, word: str) -> bool:
     if len(word) < 3:
         return True
     safe_word = word.replace('"', '""')
     row = fts_conn.execute("SELECT 1 FROM vocab WHERE vocab MATCH ? LIMIT 1", (f'"{safe_word}"',)).fetchone()
-    return row is not None
+    if row is not None:
+        return True
+    # Phonetic-equivalence fallback for dialect vowel/consonant shifts
+    p_word = phonetic_norm_kn(safe_word)
+    if p_word != safe_word:
+        row2 = fts_conn.execute("SELECT 1 FROM vocab WHERE vocab MATCH ? LIMIT 1", (f'"{p_word}"',)).fetchone()
+        return row2 is not None
+    return False
 
 
 def harvest_kanglish_pairs(raw_tokens: list[str], tiny_tokens: list[str], out_map: dict[str, int]) -> None:
@@ -289,21 +318,45 @@ def cmd_rescue_triple(db_path: Path, fts_db: Path, batch_size: int) -> None:
 
 
 def cmd_export_shards(db_path: Path, out_dir: Path) -> None:
-    """Export dialect-class JSONL shards split cleanly into train vs bench."""
+    """Export open 9+ dialect-class JSONL shards with News cap & ZeroShot_Holdout (<30 clips)."""
     from build_gold_benchmark_v2 import classify_dialect_tag
 
-    conn = sqlite3.connect(str(db_path))
+    conn = sqlite3.connect(str(db_path), timeout=30)
     shard_dir = out_dir / "dialect_shards"
     shard_dir.mkdir(parents=True, exist_ok=True)
+    for old_f in shard_dir.glob("*.jsonl"):
+        old_f.unlink()
 
     rows = conn.execute(
         "SELECT clip_id, source, split, district, duration_sec, wav_path, gold_ref FROM clips WHERE status='GOLD' AND gold_ref != ''"
     ).fetchall()
-    buckets: dict[str, list[dict]] = {}
+
+    # Tag & canonicalize
+    tagged = []
+    train_class_counts: dict[str, int] = {}
+    news_kept = 0
+    max_news = max(20, int(0.05 * len(rows)))
+
     for cid, src, sp, dist, dur, wp, gref in rows:
-        tag = classify_dialect_tag(gref) if dist == "Pan-Karnataka-YT" else dist
+        is_news = any(m in gref for m in _NEWS_MARKERS)
+        if is_news:
+            if news_kept >= max_news:
+                continue
+            news_kept += 1
+            tag = "News_Broadcast"
+        else:
+            raw_tag = classify_dialect_tag(gref) if dist == "Pan-Karnataka-YT" else dist
+            tag = canonical_district(raw_tag)
         kind = "train" if str(sp).startswith("train_") else "bench"
-        key = f"{kind}_{tag}".replace(" ", "_")
+        if kind == "train":
+            train_class_counts[tag] = train_class_counts.get(tag, 0) + 1
+        tagged.append((cid, src, sp, tag, kind, dur, wp, gref))
+
+    buckets: dict[str, list[dict]] = {}
+    for cid, src, sp, tag, kind, dur, wp, gref in tagged:
+        # Promote classes with >=30 train clips; hold smaller emerging dialects in ZeroShot_Holdout
+        effective_tag = tag if (kind == "bench" or train_class_counts.get(tag, 0) >= 30) else "ZeroShot_Holdout"
+        key = f"{kind}_{effective_tag}".replace(" ", "_").replace("/", "_")
         buckets.setdefault(key, []).append({
             "clip_id": cid, "source": src, "split": sp, "dialect_class": tag,
             "duration_sec": dur, "wav_path": wp, "ref": gref,
@@ -313,7 +366,7 @@ def cmd_export_shards(db_path: Path, out_dir: Path) -> None:
         with p.open("w", encoding="utf-8") as f:
             for it in items:
                 f.write(json.dumps(it, ensure_ascii=False) + "\n")
-    print(f"Exported {len(rows)} GOLD clips across {len(buckets)} dialect-class shards -> {shard_dir}")
+    print(f"Exported {len(tagged)} GOLD clips (news_kept={news_kept}) across {len(buckets)} dialect-class shards -> {shard_dir}")
 
 
 def main() -> None:

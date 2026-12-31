@@ -1,5 +1,7 @@
 # Mallige ML Pipeline (`v0.4` Kannada First → South India Scale)
 
+See the complete architecture, 9+ dialect class weights, daily quota automation, and Kaggle `v10` release gate in [docs/KANNADA_V04_DESIGN_AND_PIPELINE.md](../docs/KANNADA_V04_DESIGN_AND_PIPELINE.md).
+
 Clean, reproducible ML workspace for **Mallige** — zero private/unreproducible datasets. Every benchmark, lexicon, and model pack is built from open-licensed corpora (`IndicVoices`, `Vaani`, `FLEURS`, `espnet/yodas3` CC-BY-4.0, `alar-dict`).
 
 ## Core Scripts
