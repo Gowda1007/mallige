@@ -181,6 +181,51 @@ def cmd_ingest_existing(conn: sqlite3.Connection, manifest: Path) -> None:
     print(f"Ingested {len(rows)} rows -> PENDING={kept}, DROPPED_PREFILTER={dropped}")
 
 
+def cmd_ingest_v3_balanced(conn: sqlite3.Connection, out_dir: Path, shard_start: int, shard_end: int) -> None:
+    """Ingest pruned v3_master_balanced/*.parquet shards into pipeline_state.db (split='train_v3_balanced')."""
+    import polars as pl
+
+    bdir = ROOT / "ml" / "data" / "v3_master_balanced"
+    wav_dir = out_dir / "wavs" / "v3_balanced"
+    wav_dir.mkdir(parents=True, exist_ok=True)
+
+    kept = dropped = 0
+    for sid in range(shard_start, shard_end + 1):
+        pq = bdir / f"v3_balanced_{sid:04d}.parquet"
+        if not pq.exists():
+            continue
+        df = pl.read_parquet(pq)
+        for row in df.iter_rows(named=True):
+            txt = (row.get("text") or "").strip()
+            dur = float(row.get("duration_sec") or 0.0)
+            md5 = (row.get("audio_md5") or "").strip()
+            dist = (row.get("district") or row.get("region_label") or "unknown").strip() or "unknown"
+            src = (row.get("source") or "v3_balanced").strip()
+            wav_bytes = row.get("wav_bytes")
+            if not md5 or not wav_bytes:
+                continue
+            clip_id = f"v3b_{md5[:16]}"
+            has_trunc = "--" in txt or "—" in txt
+            bad_dur = dur < 1.2 or dur > 15.0 or len(txt) < 5
+            if has_trunc or bad_dur:
+                dropped += 1
+                continue
+            wav_path = wav_dir / f"{clip_id}.wav"
+            if not wav_path.exists():
+                wav_path.write_bytes(wav_bytes)
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO clips
+                (clip_id, source, split, district, duration_sec, wav_path, raw_ref, norm_ref, status, updated_at)
+                VALUES (?, ?, 'train_v3_balanced', ?, ?, ?, ?, ?, 'PENDING', ?)
+                """,
+                (clip_id, src, dist, dur, str(wav_path), txt, eval_normalize_kn(txt), time.time()),
+            )
+            kept += 1
+        conn.commit()
+        print(f"Shard {sid:04d}: cumulative kept={kept}, skipped_trunc_or_dur={dropped}", flush=True)
+
+
 def cmd_pull_yodas3(conn: sqlite3.Connection, out_dir: Path, limit: int, shards: str = "0", split_name: str = "unseen_yodas3_kn") -> None:
     import shutil
     import tarfile
@@ -474,6 +519,9 @@ def main() -> None:
     sub = p.add_subparsers(dest="cmd", required=True)
     s1 = sub.add_parser("ingest-existing")
     s1.add_argument("--manifest", type=Path, default=DEFAULT_SRC_MANIFEST)
+    s1b = sub.add_parser("ingest-v3-balanced")
+    s1b.add_argument("--shard-start", type=int, default=0)
+    s1b.add_argument("--shard-end", type=int, default=1)
     s2 = sub.add_parser("pull-yodas3")
     s2.add_argument("--limit", type=int, default=200)
     s2.add_argument("--shards", type=str, default="0")
@@ -489,6 +537,8 @@ def main() -> None:
     conn = init_db(args.db)
     if args.cmd == "ingest-existing":
         cmd_ingest_existing(conn, args.manifest)
+    elif args.cmd == "ingest-v3-balanced":
+        cmd_ingest_v3_balanced(conn, args.out_dir, args.shard_start, args.shard_end)
     elif args.cmd == "pull-yodas3":
         cmd_pull_yodas3(conn, args.out_dir, args.limit, args.shards, args.split)
     elif args.cmd == "run-tinyasr":
