@@ -69,15 +69,34 @@ def load_dotenv(env_path: Path = ROOT / ".env") -> None:
         os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
 
 
+_DANGLING_START_RE = re.compile(r"^[\u0CBE-\u0CCD]")
+_NEWS_MARKERS = ("ಬ್ರೇಕಿಂಗ್ ನ್ಯೂಸ್", "ನಮಸ್ಕಾರ ವೀಕ್ಷಕರೇ", "ಪ್ರಮುಖ ಸುದ್ದಿಗಳು", "ನೇರ ಪ್ರಸಾರ", "ಪಬ್ಲಿಕ್ ಟಿವಿ", "ಟಿವಿ9")
+_SPELLING_MAP: dict[str, str] = {}
+_SPELLING_FILE = ROOT / "ml" / "data" / "spelling_normalizer.json"
+if _SPELLING_FILE.exists():
+    try:
+        _SPELLING_MAP = json.loads(_SPELLING_FILE.read_text(encoding="utf-8")).get("mappings", {})
+    except Exception:
+        _SPELLING_MAP = {}
+
+
 def eval_normalize_kn(text: str) -> str:
     """Normalize Kannada text for fair spoken-form WER/CER comparison."""
     s = (text or "").replace("\u200c", "").replace("\u200d", "").replace(">>", " ").strip()
+    for bad_sp, good_sp in _SPELLING_MAP.items():
+        if bad_sp in s:
+            s = s.replace(bad_sp, good_sp)
     # Strip punctuation except '.' or ':' between digits (e.g. 12.8, 8:30)
     s = re.sub(r"(?<!\d)[.,?!:;\"'()\[\]—\-]+|[.,?!:;\"'()\[\]—\-]+(?!\d)", " ", s)
     for k, v in _UNITS_MAP.items():
         s = re.sub(rf"(?<!\S){re.escape(k)}(?!\S)", v, s, flags=re.IGNORECASE)
     tokens = [_NUM_MAP.get(tok, tok) for tok in s.split()]
     return re.sub(r"\s+", " ", " ".join(tokens)).strip()
+
+
+def is_corrupt_text(text: str) -> bool:
+    s = (text or "").strip()
+    return len(s) < 5 or "--" in s or "—" in s or bool(_DANGLING_START_RE.match(s))
 
 
 _DIALECT_RULES: list[tuple[str, tuple[str, ...]]] = [
@@ -149,9 +168,8 @@ def cmd_ingest_existing(conn: sqlite3.Connection, manifest: Path) -> None:
         wav_rel = r.get("wav_path", "")
         wav_abs = ROOT / wav_rel
         clip_id = f"v1_{idx:04d}_{r.get('source', 'unk')}"
-        has_trunc = "--" in ref or "—" in ref
         bad_dur = dur < 1.2 or dur > 15.0 or not wav_abs.exists()
-        status = "DROPPED_PREFILTER" if (has_trunc or bad_dur or len(ref) < 5) else "PENDING"
+        status = "DROPPED_PREFILTER" if (bad_dur or is_corrupt_text(ref)) else "PENDING"
         reason = "truncation_or_duration_filter" if status == "DROPPED_PREFILTER" else ""
         if status == "PENDING":
             kept += 1
@@ -185,11 +203,22 @@ def cmd_ingest_v3_balanced(conn: sqlite3.Connection, out_dir: Path, shard_start:
     """Ingest pruned v3_master_balanced/*.parquet shards into pipeline_state.db (split='train_v3_balanced')."""
     import polars as pl
 
+    import hashlib
+
     bdir = ROOT / "ml" / "data" / "v3_master_balanced"
     wav_dir = out_dir / "wavs" / "v3_balanced"
     wav_dir.mkdir(parents=True, exist_ok=True)
 
-    kept = dropped = 0
+    # Explicit bench-vs-train leakage guard (audio MD5 + normalized text)
+    bench_md5s: set[str] = set()
+    bench_texts: set[str] = set()
+    for wp, nref in conn.execute("SELECT wav_path, norm_ref FROM clips WHERE split NOT LIKE 'train_%'").fetchall():
+        if nref and len(nref) >= 10:
+            bench_texts.add(nref)
+        if wp and Path(wp).exists():
+            bench_md5s.add(hashlib.md5(Path(wp).read_bytes()).hexdigest())
+
+    kept = dropped = leaked = 0
     for sid in range(shard_start, shard_end + 1):
         pq = bdir / f"v3_balanced_{sid:04d}.parquet"
         if not pq.exists():
@@ -199,15 +228,21 @@ def cmd_ingest_v3_balanced(conn: sqlite3.Connection, out_dir: Path, shard_start:
             txt = (row.get("text") or "").strip()
             dur = float(row.get("duration_sec") or 0.0)
             md5 = (row.get("audio_md5") or "").strip()
-            dist = (row.get("district") or row.get("region_label") or "unknown").strip() or "unknown"
             src = (row.get("source") or "v3_balanced").strip()
+            dist = (row.get("district") or row.get("region_label") or "").strip()
+            if not dist or dist == "unknown":
+                dist = "Standard / Formal" if src in ("fleurs", "shrutilipi", "openslr79") else "unknown"
             wav_bytes = row.get("wav_bytes")
             if not md5 or not wav_bytes:
                 continue
+            actual_md5 = hashlib.md5(wav_bytes).hexdigest()
+            norm_txt = eval_normalize_kn(txt)
+            if md5 in bench_md5s or actual_md5 in bench_md5s or (len(norm_txt) >= 10 and norm_txt in bench_texts):
+                leaked += 1
+                continue
             clip_id = f"v3b_{md5[:16]}"
-            has_trunc = "--" in txt or "—" in txt
-            bad_dur = dur < 1.2 or dur > 15.0 or len(txt) < 5
-            if has_trunc or bad_dur:
+            bad_dur = dur < 1.2 or dur > 15.0
+            if bad_dur or is_corrupt_text(txt):
                 dropped += 1
                 continue
             wav_path = wav_dir / f"{clip_id}.wav"
@@ -219,11 +254,11 @@ def cmd_ingest_v3_balanced(conn: sqlite3.Connection, out_dir: Path, shard_start:
                 (clip_id, source, split, district, duration_sec, wav_path, raw_ref, norm_ref, status, updated_at)
                 VALUES (?, ?, 'train_v3_balanced', ?, ?, ?, ?, ?, 'PENDING', ?)
                 """,
-                (clip_id, src, dist, dur, str(wav_path), txt, eval_normalize_kn(txt), time.time()),
+                (clip_id, src, dist, dur, str(wav_path), txt, norm_txt, time.time()),
             )
             kept += 1
         conn.commit()
-        print(f"Shard {sid:04d}: cumulative kept={kept}, skipped_trunc_or_dur={dropped}", flush=True)
+        print(f"Shard {sid:04d}: cumulative kept={kept}, skipped_bad={dropped}, blocked_leak={leaked}", flush=True)
 
 
 def cmd_pull_yodas3(conn: sqlite3.Connection, out_dir: Path, limit: int, shards: str = "0", split_name: str = "unseen_yodas3_kn") -> None:
@@ -286,11 +321,13 @@ def cmd_pull_yodas3(conn: sqlite3.Connection, out_dir: Path, limit: int, shards:
                                 dur_ms = int(seg.get("duration") or 0)
                             if st < prev_end or dur_ms < 1800 or dur_ms > 12000:
                                 continue
-                            if len(txt) < 8 or not re.search(r"[\u0C80-\u0CFF]", txt):
+                            if is_corrupt_text(txt) or len(txt) < 8 or not re.search(r"[\u0C80-\u0CFF]", txt):
                                 continue
+                            is_news = any(m in txt for m in _NEWS_MARKERS)
                             chosen.append((st / 1000.0, dur_ms / 1000.0, txt))
                             prev_end = st + dur_ms + 150
-                            if len(chosen) >= 8:  # cap per video for speaker diversity
+                            cap = 2 if is_news else 8  # throttle TV news-anchor videos
+                            if len(chosen) >= cap:
                                 break
                         if not chosen:
                             continue
@@ -417,8 +454,11 @@ def cmd_verify_llm(conn: sqlite3.Connection, max_clips: int) -> None:
     if not providers:
         raise SystemExit("No Kannada-capable free LLM keys found (GEMINI_API_KEY / VAAYA_API_KEY)")
 
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(clips)").fetchall()}
+    sel_ctc = "hyp_ctc_600m" if "hyp_ctc_600m" in cols else "''"
+    sel_wh = "hyp_whisper" if "hyp_whisper" in cols else "''"
     rows = conn.execute(
-        "SELECT clip_id, source, district, raw_ref, hyp_tinyasr FROM clips WHERE status='NEEDS_LLM' LIMIT ?",
+        f"SELECT clip_id, source, district, raw_ref, hyp_tinyasr, {sel_ctc}, {sel_wh} FROM clips WHERE status='NEEDS_LLM' LIMIT ?",
         (max_clips,),
     ).fetchall()
     if not rows:
@@ -428,12 +468,16 @@ def cmd_verify_llm(conn: sqlite3.Connection, max_clips: int) -> None:
     exhausted: set[str] = set()
     p_idx = 0
     done = 0
-    for clip_id, source, district, raw_ref, hyp in rows:
+    for clip_id, source, district, raw_ref, hyp, hyp_ctc, hyp_wh in rows:
         if len(exhausted) == len(providers):
             print(f"All providers hit quota after {done} clips; checkpoint saved for tomorrow's run.")
             break
         user_msg = json.dumps(
-            {"clip_id": clip_id, "source": source, "district": district, "raw_ref": raw_ref, "hyp_tinyasr": hyp},
+            {
+                "clip_id": clip_id, "source": source, "district": district,
+                "raw_ref": raw_ref, "hyp_tinyasr": hyp,
+                "hyp_ctc_600m": hyp_ctc, "hyp_whisper": hyp_wh,
+            },
             ensure_ascii=False,
         )
         for _ in range(len(providers)):
@@ -446,7 +490,9 @@ def cmd_verify_llm(conn: sqlite3.Connection, max_clips: int) -> None:
                 act = res.get("action", "DISPUTED")
                 if act in ("KEEP_DIALECT", "REPAIR"):
                     gold = eval_normalize_kn(res.get("gold_ref") or raw_ref)
-                    status = "GOLD"
+                    status = "DROPPED_LLM" if is_corrupt_text(gold) else "GOLD"
+                    if status == "DROPPED_LLM":
+                        gold = ""
                 elif act == "DROP":
                     gold = ""
                     status = "DROPPED_LLM"
@@ -479,9 +525,12 @@ def cmd_export(conn: sqlite3.Connection, out_dir: Path) -> None:
     counts = conn.execute("SELECT status, COUNT(*) FROM clips GROUP BY status").fetchall()
     print("Pipeline state counts:", dict(counts))
 
-    gold_rows = conn.execute(
-        "SELECT clip_id, source, split, district, duration_sec, wav_path, gold_ref, raw_ref FROM clips WHERE status='GOLD' ORDER BY clip_id"
-    ).fetchall()
+    gold_rows = [
+        r for r in conn.execute(
+            "SELECT clip_id, source, split, district, duration_sec, wav_path, gold_ref, raw_ref FROM clips WHERE status='GOLD' ORDER BY clip_id"
+        ).fetchall()
+        if not is_corrupt_text(r[6])
+    ]
     manifest_out = out_dir / "gold_manifest_v2.jsonl"
     with manifest_out.open("w", encoding="utf-8") as f:
         for cid, src, sp, dist, dur, wp, gref, rref in gold_rows:
@@ -511,6 +560,50 @@ def cmd_export(conn: sqlite3.Connection, out_dir: Path) -> None:
     print(f"Exported {len(gold_rows)} GOLD clips -> {manifest_out} and {len(disp)} disputed -> {html_out}")
 
 
+def cmd_ingest_openslr79(conn: sqlite3.Connection, manifest: Path, limit: int) -> None:
+    """Ingest clean CC-BY-SA OpenSLR-79 Kannada read speech from the sibling workspace (leakage-guarded)."""
+    import hashlib
+
+    if not manifest.exists():
+        raise SystemExit(f"OpenSLR-79 manifest not found: {manifest}")
+    bench_md5s = {
+        hashlib.md5(Path(wp).read_bytes()).hexdigest()
+        for (wp,) in conn.execute("SELECT wav_path FROM clips WHERE split NOT LIKE 'train_%'").fetchall()
+        if wp and Path(wp).exists()
+    }
+    added = skipped = 0
+    for line in manifest.read_text(encoding="utf-8").splitlines():
+        if added >= limit:
+            break
+        if not line.strip():
+            continue
+        r = json.loads(line)
+        wav = Path(r.get("audio_filepath") or r.get("wav_path") or "")
+        txt = (r.get("text") or r.get("ref") or "").strip()
+        dur = float(r.get("duration") or r.get("duration_sec") or 0.0)
+        if not wav.exists() or dur < 1.2 or dur > 15.0 or is_corrupt_text(txt):
+            skipped += 1
+            continue
+        md5 = hashlib.md5(wav.read_bytes()).hexdigest()
+        if md5 in bench_md5s:
+            skipped += 1
+            continue
+        cid = f"oslr79_{md5[:16]}"
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO clips
+            (clip_id, source, split, district, duration_sec, wav_path, raw_ref, norm_ref, status, updated_at)
+            VALUES (?, 'openslr79', 'train_openslr79', 'Standard / Formal', ?, ?, ?, ?, 'PENDING', ?)
+            """,
+            (cid, dur, str(wav), txt, eval_normalize_kn(txt), time.time()),
+        )
+        added += 1
+        if added % 100 == 0:
+            conn.commit()
+    conn.commit()
+    print(f"Ingested {added} OpenSLR-79 clips (skipped={skipped}).")
+
+
 def main() -> None:
     load_dotenv()
     p = argparse.ArgumentParser()
@@ -522,6 +615,9 @@ def main() -> None:
     s1b = sub.add_parser("ingest-v3-balanced")
     s1b.add_argument("--shard-start", type=int, default=0)
     s1b.add_argument("--shard-end", type=int, default=1)
+    s1c = sub.add_parser("ingest-openslr79")
+    s1c.add_argument("--manifest", type=Path, default=ROOT.parent / "mallige tts & asr" / "manifests" / "openslr79_manifest.jsonl")
+    s1c.add_argument("--limit", type=int, default=500)
     s2 = sub.add_parser("pull-yodas3")
     s2.add_argument("--limit", type=int, default=200)
     s2.add_argument("--shards", type=str, default="0")
@@ -539,6 +635,8 @@ def main() -> None:
         cmd_ingest_existing(conn, args.manifest)
     elif args.cmd == "ingest-v3-balanced":
         cmd_ingest_v3_balanced(conn, args.out_dir, args.shard_start, args.shard_end)
+    elif args.cmd == "ingest-openslr79":
+        cmd_ingest_openslr79(conn, args.manifest, args.limit)
     elif args.cmd == "pull-yodas3":
         cmd_pull_yodas3(conn, args.out_dir, args.limit, args.shards, args.split)
     elif args.cmd == "run-tinyasr":

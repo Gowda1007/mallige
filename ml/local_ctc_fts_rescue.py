@@ -108,6 +108,7 @@ class IndicConformerCTC:
         return "".join(pieces).replace("▁", " ").strip()
 
 
+DIALECT_V4_PATH = ROOT / "ml" / "data" / "dialect_lexicon_v4.json"
 _ALIAS_MAP = {
     "Bijapur": "Vijayapura",
     "Gulbarga": "Kalaburagi",
@@ -120,6 +121,15 @@ _ALIAS_MAP = {
 }
 _NEWS_MARKERS = ("ಬ್ರೇಕಿಂಗ್ ನ್ಯೂಸ್", "ನಮಸ್ಕಾರ ವೀಕ್ಷಕರೇ", "ಪ್ರಮುಖ ಸುದ್ದಿಗಳು", "ನೇರ ಪ್ರಸಾರ", "ಪಬ್ಲಿಕ್ ಟಿವಿ", "ಟಿವಿ9")
 _PHONETIC_TRANS = str.maketrans({"ೆ": "ಿ", "ಟ": "ತ", "ಡ": "ದ", "ಳ": "ಲ", "ಶ": "ಸ", "ಷ": "ಸ"})
+
+
+def load_dialect_lexicon_v4() -> set[str]:
+    if not DIALECT_V4_PATH.exists():
+        return set()
+    try:
+        return set(json.loads(DIALECT_V4_PATH.read_text(encoding="utf-8")).get("mappings", {}).keys())
+    except Exception:
+        return set()
 
 
 def canonical_district(name: str) -> str:
@@ -146,14 +156,18 @@ def fts_word_exists(fts_conn: sqlite3.Connection, word: str) -> bool:
 
 
 def harvest_kanglish_pairs(raw_tokens: list[str], tiny_tokens: list[str], out_map: dict[str, int]) -> None:
-    """Detect aligned English<->Kannada script equivalents when token counts match."""
-    if len(raw_tokens) != len(tiny_tokens):
+    """Only harvest aligned English<->Kannada pairs surrounded by matching neighbor words."""
+    if len(raw_tokens) != len(tiny_tokens) or len(raw_tokens) < 3:
         return
-    for r_tok, t_tok in zip(raw_tokens, tiny_tokens):
-        if r_tok.isascii() and r_tok.isalpha() and not t_tok.isascii():
+    for i in range(1, len(raw_tokens) - 1):
+        # Require both left and right context tokens to match (prevents shifted-sentence garbage)
+        if raw_tokens[i - 1] != tiny_tokens[i - 1] or raw_tokens[i + 1] != tiny_tokens[i + 1]:
+            continue
+        r_tok, t_tok = raw_tokens[i], tiny_tokens[i]
+        if r_tok.isascii() and r_tok.isalpha() and len(r_tok) >= 3 and not t_tok.isascii():
             key = f"{t_tok} -> {r_tok.lower()}"
             out_map[key] = out_map.get(key, 0) + 1
-        elif t_tok.isascii() and t_tok.isalpha() and not r_tok.isascii():
+        elif t_tok.isascii() and t_tok.isalpha() and len(t_tok) >= 3 and not r_tok.isascii():
             key = f"{r_tok} -> {t_tok.lower()}"
             out_map[key] = out_map.get(key, 0) + 1
 
@@ -176,6 +190,7 @@ def cmd_rescue(db_path: Path, fts_db: Path, batch_size: int) -> None:
         return
 
     _, en_to_kn = load_kanglish_maps()
+    dialect_words = load_dialect_lexicon_v4()
     asr = IndicConformerCTC()
     # Cross-clip word frequency across all existing GOLD/raw transcripts in this DB
     word_freq: dict[str, int] = {}
@@ -190,8 +205,9 @@ def cmd_rescue(db_path: Path, fts_db: Path, batch_size: int) -> None:
         score = 0.0
         for tok in toks:
             in_fts = 1.0 if (fts_conn and fts_word_exists(fts_conn, tok)) else 0.0
+            in_dialect = 1.0 if tok in dialect_words else 0.0
             freq_bonus = 0.5 if word_freq.get(tok, 0) >= 3 else 0.0
-            score += in_fts + freq_bonus
+            score += in_fts + in_dialect + freq_bonus
         return score / len(toks)
 
     rescued = 0
@@ -317,6 +333,73 @@ def cmd_rescue_triple(db_path: Path, fts_db: Path, batch_size: int) -> None:
     print(f"Triple-teacher (Whisper-v3-turbo INT8) processed {len(rows)} clips -> rescued {rescued} GOLD clips (0 API calls).")
 
 
+def cmd_cluster_speakers(db_path: Path, out_dir: Path, batch_size: int, sim_thresh: float = 0.85, max_per_cluster: int = 10) -> None:
+    """Extract 1024-dim mean-pooled 600M encoder embeddings & cluster duplicate speakers/anchors."""
+    conn = sqlite3.connect(str(db_path), timeout=30)
+    conn.execute("PRAGMA journal_mode=WAL")
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(clips)").fetchall()}
+    if "speaker_cluster" not in cols:
+        conn.execute("ALTER TABLE clips ADD COLUMN speaker_cluster INTEGER DEFAULT -1")
+        conn.commit()
+
+    rows = conn.execute(
+        "SELECT clip_id, wav_path, source FROM clips WHERE status='GOLD' AND speaker_cluster=-1 LIMIT ?",
+        (batch_size,),
+    ).fetchall()
+    if not rows:
+        print("All GOLD clips already have speaker_cluster assigned.")
+        return
+
+    cache_npz = out_dir / "speaker_embeddings.npz"
+    cached: dict[str, np.ndarray] = dict(np.load(cache_npz)) if cache_npz.exists() else {}
+
+    asr = IndicConformerCTC()
+    centroids: list[np.ndarray] = []
+    counts: list[int] = []
+
+    for i, (cid, wp, _src) in enumerate(rows, 1):
+        if cid in cached:
+            vec = cached[cid]
+        else:
+            audio = read_wav_f32(wp)
+            if audio.size == 0:
+                continue
+            feats, flen = asr.prep.run(None, {"input_signal": audio[None, :], "length": np.array([audio.shape[0]], dtype=np.int64)})
+            eo, el = asr.enc.run(None, {"audio_signal": feats, "length": flen})
+            t_len = max(1, int(el[0]))
+            v = eo[0, :, :t_len].mean(axis=-1).astype(np.float32)
+            nrm = float(np.linalg.norm(v)) + 1e-8
+            vec = v / nrm
+            cached[cid] = vec
+
+        best_c, best_sim = -1, -1.0
+        for c_id, cen in enumerate(centroids):
+            sim = float(np.dot(vec, cen))
+            if sim > best_sim:
+                best_sim = sim
+                best_c = c_id
+        if best_sim >= sim_thresh and best_c >= 0:
+            counts[best_c] += 1
+            centroids[best_c] = (centroids[best_c] * (counts[best_c] - 1) + vec) / counts[best_c]
+            centroids[best_c] /= (float(np.linalg.norm(centroids[best_c])) + 1e-8)
+            cid_cluster = best_c
+        else:
+            cid_cluster = len(centroids)
+            centroids.append(vec.copy())
+            counts.append(1)
+
+        conn.execute("UPDATE clips SET speaker_cluster=? WHERE clip_id=?", (cid_cluster, cid))
+        if i % 50 == 0:
+            conn.commit()
+            print(f"[cool-down] Embedded {i}/{len(rows)} clips ({len(centroids)} speaker clusters); pausing 10s...", flush=True)
+            time.sleep(10)
+
+    conn.commit()
+    np.savez_compressed(cache_npz, **cached)
+    over_cap = sum(1 for c in counts if c > max_per_cluster)
+    print(f"Clustered {len(rows)} GOLD clips into {len(centroids)} speaker clusters ({over_cap} clusters exceed cap={max_per_cluster}).")
+
+
 def cmd_export_shards(db_path: Path, out_dir: Path) -> None:
     """Export open 9+ dialect-class JSONL shards with News cap & ZeroShot_Holdout (<30 clips)."""
     from build_gold_benchmark_v2 import classify_dialect_tag
@@ -327,17 +410,30 @@ def cmd_export_shards(db_path: Path, out_dir: Path) -> None:
     for old_f in shard_dir.glob("*.jsonl"):
         old_f.unlink()
 
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(clips)").fetchall()}
+    sel_sc = "speaker_cluster" if "speaker_cluster" in cols else "-1"
     rows = conn.execute(
-        "SELECT clip_id, source, split, district, duration_sec, wav_path, gold_ref FROM clips WHERE status='GOLD' AND gold_ref != ''"
+        f"SELECT clip_id, source, split, district, duration_sec, wav_path, gold_ref, {sel_sc} FROM clips WHERE status='GOLD' AND gold_ref != ''"
     ).fetchall()
 
     # Tag & canonicalize
     tagged = []
     train_class_counts: dict[str, int] = {}
+    spk_counts: dict[int, int] = {}
     news_kept = 0
+    spk_dropped = 0
     max_news = max(20, int(0.05 * len(rows)))
 
-    for cid, src, sp, dist, dur, wp, gref in rows:
+    import re
+    dangling_re = re.compile(r"^[\u0CBE-\u0CCD]")
+    for cid, src, sp, dist, dur, wp, gref, spk_c in rows:
+        if dangling_re.match(gref.strip()) or len(gref.strip()) < 5:
+            continue
+        if spk_c is not None and spk_c >= 0 and str(sp).startswith("train_"):
+            if spk_counts.get(spk_c, 0) >= 10:
+                spk_dropped += 1
+                continue
+            spk_counts[spk_c] = spk_counts.get(spk_c, 0) + 1
         is_news = any(m in gref for m in _NEWS_MARKERS)
         if is_news:
             if news_kept >= max_news:
@@ -346,6 +442,8 @@ def cmd_export_shards(db_path: Path, out_dir: Path) -> None:
             tag = "News_Broadcast"
         else:
             raw_tag = classify_dialect_tag(gref) if dist == "Pan-Karnataka-YT" else dist
+            if (not raw_tag or raw_tag == "unknown") and src in ("fleurs", "shrutilipi", "openslr79"):
+                raw_tag = "Standard / Formal"
             tag = canonical_district(raw_tag)
         kind = "train" if str(sp).startswith("train_") else "bench"
         if kind == "train":
@@ -366,7 +464,7 @@ def cmd_export_shards(db_path: Path, out_dir: Path) -> None:
         with p.open("w", encoding="utf-8") as f:
             for it in items:
                 f.write(json.dumps(it, ensure_ascii=False) + "\n")
-    print(f"Exported {len(tagged)} GOLD clips (news_kept={news_kept}) across {len(buckets)} dialect-class shards -> {shard_dir}")
+    print(f"Exported {len(tagged)} GOLD clips (news_kept={news_kept}, spk_capped={spk_dropped}) across {len(buckets)} dialect-class shards -> {shard_dir}")
 
 
 def main() -> None:
@@ -379,6 +477,10 @@ def main() -> None:
     s2.add_argument("--batch-size", type=int, default=400)
     s3 = sub.add_parser("rescue-triple")
     s3.add_argument("--batch-size", type=int, default=200)
+    s3b = sub.add_parser("cluster-speakers")
+    s3b.add_argument("--batch-size", type=int, default=400)
+    s3b.add_argument("--sim-thresh", type=float, default=0.85)
+    s3b.add_argument("--max-per-cluster", type=int, default=10)
     s4 = sub.add_parser("export-shards")
     s4.add_argument("--out-dir", type=Path, default=DEFAULT_DB.parent)
     args = p.parse_args()
@@ -389,6 +491,8 @@ def main() -> None:
         cmd_rescue(args.db, args.fts_db, args.batch_size)
     elif args.cmd == "rescue-triple":
         cmd_rescue_triple(args.db, args.fts_db, args.batch_size)
+    elif args.cmd == "cluster-speakers":
+        cmd_cluster_speakers(args.db, args.db.parent, args.batch_size, args.sim_thresh, args.max_per_cluster)
     elif args.cmd == "export-shards":
         cmd_export_shards(args.db, args.out_dir)
 

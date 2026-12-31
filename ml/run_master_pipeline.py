@@ -61,6 +61,7 @@ def main() -> None:
     time.sleep(args.cool_sec)
     step([PY, loc, "rescue-triple", "--batch-size", str(args.whisper_batch)])
     step([PY, adv, "rover-merge", "--min-agreement", "0.70"])
+    step([PY, loc, "cluster-speakers", "--batch-size", "400"])
     step([PY, loc, "export-shards"])
     step([PY, v2, "export"])
     print("\nMaster pipeline cycle complete.", flush=True)
