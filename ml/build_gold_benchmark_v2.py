@@ -99,21 +99,25 @@ def is_corrupt_text(text: str) -> bool:
     return len(s) < 5 or "--" in s or "—" in s or bool(_DANGLING_START_RE.match(s))
 
 
-_DIALECT_RULES: list[tuple[str, tuple[str, ...]]] = [
-    ("Uttara_Karnataka", ("ಐತಿ", "ಬ್ಯಾರೆ", "ಉಳ್ಳಾಗಡ್ಡೆ", "ಮನ್ಯಾಗ", "ಹೌದಲ್ರಿ", "ಅಲ್ರಿ", "ಬರ್ತದ", "ಹೋಗ್ತದ", "ನ್ಯಾಗ", "ಒಳಗ")),
-    ("Kalyana_Karnataka", ("ಹೌದಿಲ್ಲ", "ಇಲ್ಲರಿ", "ಬರ್ರಿ", "ಹೋಗ್ರಿ", "ಏನ್ರಿ", "ಮಾಡ್ರಿ")),
-    ("Karavali_Malnad", ("ಮಾರಾಯ್ರೆ", "ಮಾರಾಯ", "ಎಂತದು", "ಎಂತಾ", "ಬಪ್ಪ", "ಹೋಪ", "ಅತ್ತೆ")),
-    ("Old_Mysuru", ("ಕಣ್ರಿ", "ಅಯ್ತದೆ", "ಬತ್ತೀನಿ", "ಹೋಗ್ತೀನಿ", "ತಗೋ", "ಏನಪ್ಪ", "ಮಾಡ್ತೀನಿ")),
-    ("Urban_Kanglish", ("ಸರ್", "ಮೇಡಮ್", "ಫೋನ್", "ಆಫೀಸ್", "ರೋಡ್", "ಟೈಮ್", "ವಿಡಿಯೋ", "ಚಾನೆಲ್", "ಲೈಕ್", "ಶೇರ್")),
+_DIALECT_TOKEN_RULES: list[tuple[str, tuple[str, ...]]] = [
+    ("Uttara_Karnataka", ("ಐತಿ", "ಅಯ್ತಿ", "ಐತ್ರಿ", "ಅದಾವೆ", "ಅದವು", "ಬ್ಯಾರೆ", "ಉಳ್ಳಾಗಡ್ಡೆ", "ಮನ್ಯಾಗ", "ಹೌದಲ್ರಿ", "ಅಲ್ರಿ", "ನೋಡಕ್", "ಮಾಡ್ಯಾರ", "ಹಾಕ್ಯಾರ", "ಕುಂತೀವಿ", "ನೋಡ್ರಿ", "ಚಲೋ", "ಒಳಗ", "ಮತ್ತ", "ಮಸ್ತ್", "ಬೆಳಗಾಂ")),
+    ("Kalyana_Karnataka", ("ಅಂತಂದೇಳಿ", "ನೋಡೋದಾದ್ರೆ", "ಅನ್ಸತ್ತೆ", "ಮಾಡ್ದೆ", "ರೈತ್ರ", "ಹೌದಿಲ್ಲ", "ಇಲ್ಲರಿ", "ಇಲ್ರಿ", "ಬರ್ರಿ", "ಹೋಗ್ರಿ", "ಏನ್ರಿ", "ಮಾಡ್ರಿ", "ಆಗೇತಿ", "ಹತ್ತೇತಿ", "ಬಂದಿವಿ", "ಹೋಗಿವಿ", "ಹೊಂಟೀನಿ")),
+    ("Karavali_Malnad", ("ಮಾರಾಯ್ರೆ", "ಮಾರಾಯ", "ಎಂತದು", "ಎಂತಾ", "ಬಪ್ಪ", "ಹೋಪ", "ಉಂಟಲ್ಲ", "ಹೇಳುದಂದ್ರೆ", "ತೆಗೆಯಬೌದು", "ನೋಡಬೌದು", "ಬಳಸ್ತೇವೆ", "ತಂಬುಳಿ", "ಹೋಗ್ತೇನೆ", "ಎಂತಕೆ", "ಅನ್ಕೊತಿನಿ", "ಅದರಾಗೆ")),
+    ("Old_Mysuru", ("ಕಣ್ರಿ", "ಕಣ್ರೀ", "ಕಣೋ", "ಅಯ್ತದೆ", "ಬತ್ತೀನಿ", "ತಗೊಂಡಿದ್ದೆ", "ಅವ್ಳು", "ನಮ್ಮಕ್ಕ", "ಮಾಡೋಲ್ಲ", "ಅಂದ್ಬಿಟ್ಟು", "ಸಖತ್ತು", "ಮೈಸೂರಲ್ಲಿ", "ಕನ್ನಡನ")),
+    ("Urban_Kanglish", ("ಆಫೀಸ್", "ಮೀಟಿಂಗ್", "ಲಾಗಿನ್", "ಅಪ್ಲೋಡ್", "ಸಬ್ಸ್ಕ್ರೈಬ್", "ಪ್ರಾಬ್ಲಮ್", "ಪ್ರಾಜೆಕ್ಟ್", "ಲ್ಯಾಪ್‌ಟಾಪ್", "ಮೆಟ್ರೋ", "ಟ್ರಾಫಿಕ್", "ಬೆಂಗಳೂರಲ್ಲಿ", "ಬೆಂಗಳೂರಿನಲ್ಲಿ", "ಮಾರ್ನಿಂಗ್", "ಗ್ರೀನರಿ", "ಚಾನೆಲ್")),
 ]
+_INGEST_LATIN_IGNORE = {"utc", "gmt", "ist", "usb", "cpu", "gpu", "led", "lcd", "atm", "upi", "gst", "emi", "km", "cm", "kg", "ml", "tv", "ok", "no"}
 
 
 def classify_dialect_tag(text: str) -> str:
-    """Assign a dialect-class shard tag using lexical regional markers."""
-    for region, markers in _DIALECT_RULES:
-        if any(m in text for m in markers):
+    """Assign a dialect-class shard tag using exact token rules (zero substring false positives)."""
+    toks = re.findall(r"[\u0C80-\u0CFF]+|[A-Za-z0-9]+", text or "")
+    tok_set = set(toks)
+    for region, markers in _DIALECT_TOKEN_RULES[:4]:
+        if any(m in tok_set for m in markers):
             return region
-    if re.search(r"[A-Za-z]", text):
+    latin_w = [t for t in toks if re.match(r"^[A-Za-z]{3,}$", t) and t.lower() not in _INGEST_LATIN_IGNORE]
+    if len(latin_w) >= 2 or sum(1 for m in _DIALECT_TOKEN_RULES[4][1] if m in tok_set) >= 2:
         return "Urban_Kanglish"
     return "Pan-Karnataka-YT"
 
@@ -375,8 +379,8 @@ def cmd_run_tinyasr(conn: sqlite3.Connection, tinyasr_dir: Path, batch_size: int
         print("No PENDING clips need TinyASR cross-check.")
         return
 
-    for i in range(0, len(rows), 40):
-        chunk = rows[i : i + 40]
+    for i in range(0, len(rows), 250):
+        chunk = rows[i : i + 250]
         cmd = [str(bench_exe), str(tzf), str(vad)] + [r[1] for r in chunk]
         proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
         if proc.returncode != 0:
@@ -404,6 +408,14 @@ def cmd_run_tinyasr(conn: sqlite3.Connection, tinyasr_dir: Path, batch_size: int
     print(f"Processed {len(rows)} clips with TinyASR.")
 
 
+def _log_quota(provider: str, model: str, status: int, ok: bool, p_tok: int = 0, c_tok: int = 0, note: str = "") -> None:
+    try:
+        from ai_provider_registry import record_quota_event
+        record_quota_event(provider, model, status, ok, p_tok, c_tok, note=note)
+    except Exception:
+        pass
+
+
 def _call_openai_compat(url: str, key: str, model: str, user_msg: str) -> dict[str, Any]:
     payload = json.dumps(
         {
@@ -421,8 +433,14 @@ def _call_openai_compat(url: str, key: str, model: str, user_msg: str) -> dict[s
         data=payload,
         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
     )
-    with urllib.request.urlopen(req, timeout=45) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=45) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        us = data.get("usage") or {}
+        _log_quota("vaaya", model, 200, True, us.get("prompt_tokens", 0), us.get("completion_tokens", 0))
+    except urllib.error.HTTPError as e:
+        _log_quota("vaaya", model, e.code, False, note=str(e))
+        raise
     txt = data["choices"][0]["message"]["content"].strip()
     m = re.search(r"\{.*\}", txt, re.DOTALL)
     return json.loads(m.group(0) if m else txt)
@@ -437,8 +455,14 @@ def _call_gemini(key: str, model: str, user_msg: str) -> dict[str, Any]:
         }
     ).encode("utf-8")
     req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=45) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=45) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        um = data.get("usageMetadata") or {}
+        _log_quota("gemini", model, 200, True, um.get("promptTokenCount", 0), um.get("candidatesTokenCount", 0))
+    except urllib.error.HTTPError as e:
+        _log_quota("gemini", model, e.code, False, note=str(e))
+        raise
     txt = data["candidates"][0]["content"]["parts"][0]["text"].strip()
     m = re.search(r"\{.*\}", txt, re.DOTALL)
     return json.loads(m.group(0) if m else txt)
@@ -459,8 +483,20 @@ def cmd_verify_llm(conn: sqlite3.Connection, max_clips: int) -> None:
     cols = {r[1] for r in conn.execute("PRAGMA table_info(clips)").fetchall()}
     sel_ctc = "hyp_ctc_600m" if "hyp_ctc_600m" in cols else "''"
     sel_wh = "hyp_whisper" if "hyp_whisper" in cols else "''"
+    sel_mms = "hyp_mms" if "hyp_mms" in cols else "''"
+    ctc_guard = "AND COALESCE(hyp_ctc_600m, '') != ''" if "hyp_ctc_600m" in cols else ""
     rows = conn.execute(
-        f"SELECT clip_id, source, district, raw_ref, hyp_tinyasr, {sel_ctc}, {sel_wh} FROM clips WHERE status='NEEDS_LLM' LIMIT ?",
+        f"""
+        SELECT clip_id, source, district, raw_ref, hyp_tinyasr, {sel_ctc}, {sel_wh}, {sel_mms}
+        FROM clips
+        WHERE status='NEEDS_LLM' {ctc_guard}
+        ORDER BY
+            CASE WHEN split NOT LIKE 'train_%' THEN 0
+                 WHEN district NOT IN ('', 'unknown', 'Standard / Formal') THEN 1
+                 ELSE 2 END,
+            tinyasr_cer DESC
+        LIMIT ?
+        """,
         (max_clips,),
     ).fetchall()
     if not rows:
@@ -470,7 +506,7 @@ def cmd_verify_llm(conn: sqlite3.Connection, max_clips: int) -> None:
     exhausted: set[str] = set()
     p_idx = 0
     done = 0
-    for clip_id, source, district, raw_ref, hyp, hyp_ctc, hyp_wh in rows:
+    for clip_id, source, district, raw_ref, hyp, hyp_ctc, hyp_wh, hyp_mms in rows:
         if len(exhausted) == len(providers):
             print(f"All providers hit quota after {done} clips; checkpoint saved for tomorrow's run.")
             break
@@ -478,7 +514,7 @@ def cmd_verify_llm(conn: sqlite3.Connection, max_clips: int) -> None:
             {
                 "clip_id": clip_id, "source": source, "district": district,
                 "raw_ref": raw_ref, "hyp_tinyasr": hyp,
-                "hyp_ctc_600m": hyp_ctc, "hyp_whisper": hyp_wh,
+                "hyp_ctc_600m": hyp_ctc, "hyp_whisper": hyp_wh, "hyp_mms": hyp_mms,
             },
             ensure_ascii=False,
         )

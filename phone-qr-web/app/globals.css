@@ -40,14 +40,17 @@ h1 { margin: 0; color: var(--text); font-size: clamp(24px, 6vw, 30px); font-weig
 .privacy-line { margin: auto 0 0; text-align: center; color: var(--muted); font-size: 11px; opacity: 0.85; }
 @keyframes pulse { 0% { transform: scale(.82); opacity: .75; } 100% { transform: scale(1.16); opacity: 0; } }
 .mode-row { display: flex; gap: .5rem; justify-content: center; align-items: center; flex-wrap: wrap; margin-top: .75rem; }
-.mode-pill { padding: .22rem .7rem; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--muted); cursor: pointer; font-size: .8rem; font-weight: 500; transition: border-color .15s ease, color .15s ease; }
-.mode-pill.is-active { border-color: var(--teal); color: var(--ink); }
-.upload-pill { cursor: pointer; font-size: .85rem; color: var(--teal); text-decoration: underline; margin-left: .25rem; }
-.transcript-actions { margin-top: .65rem; display: grid; justify-items: center; gap: .45rem; }
-.copy-btn { background: transparent; border: 1px solid var(--line); border-radius: 999px; padding: .22rem .75rem; font-size: .78rem; color: var(--ink); cursor: pointer; }
+.mode-pill { padding: .34rem .82rem; border-radius: 999px; border: 1px solid var(--border); background: var(--surface-2); color: var(--muted); cursor: pointer; font-size: .8rem; font-weight: 550; transition: border-color .15s ease, color .15s ease, background .15s ease, transform .12s ease; }
+.mode-pill:hover { color: var(--text); border-color: rgba(20, 184, 166, 0.45); }
+.mode-pill.is-active { border-color: var(--accent); background: rgba(20, 184, 166, 0.16); color: var(--text); box-shadow: 0 0 0 1px rgba(20, 184, 166, 0.25); }
+.upload-pill { display: inline-flex; align-items: center; padding: .34rem .8rem; border-radius: 999px; border: 1px dashed rgba(20, 184, 166, 0.5); background: rgba(20, 184, 166, 0.08); cursor: pointer; font-size: .8rem; font-weight: 550; color: var(--accent); text-decoration: none; margin-left: .25rem; transition: background .15s ease, border-color .15s ease; }
+.upload-pill:hover { background: rgba(20, 184, 166, 0.18); border-color: var(--accent); }
+.transcript-actions { margin-top: .75rem; display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: .5rem; }
+.copy-btn { background: var(--surface-2); border: 1px solid var(--border); border-radius: 999px; padding: .34rem .9rem; font-size: .78rem; font-weight: 550; color: var(--text); cursor: pointer; transition: border-color .15s ease, background .15s ease; }
+.copy-btn:hover { border-color: var(--accent); background: rgba(20, 184, 166, 0.12); }
 .contrib-box { margin-top: .75rem; font-size: .85rem; }
 .contrib-toggle { background: none; border: none; color: var(--muted); text-decoration: underline; cursor: pointer; font-size: .82rem; }
-.contrib-panel { margin-top: .55rem; text-align: left; max-width: 24rem; margin-inline: auto; display: grid; gap: .45rem; padding: .75rem; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
-.contrib-panel input[type="text"] { width: 100%; padding: .45rem .6rem; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--ink); font: inherit; }
-.contrib-panel button { padding: .45rem .75rem; border-radius: 8px; border: 1px solid var(--line); background: var(--teal); color: #fff; font-weight: 600; cursor: pointer; }
+.contrib-panel { margin-top: .65rem; text-align: left; max-width: 24rem; margin-inline: auto; display: grid; gap: .55rem; padding: .85rem; border: 1px solid var(--border); border-radius: 14px; background: var(--surface-2); }
+.contrib-panel input[type="text"] { width: 100%; padding: .5rem .65rem; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; }
+.contrib-panel button { padding: .5rem .85rem; border-radius: 8px; border: 1px solid var(--accent-deep); background: linear-gradient(135deg, var(--accent), var(--accent-deep)); color: #051311; font-weight: 650; cursor: pointer; }
 .contrib-panel button:disabled { opacity: .45; cursor: not-allowed; }

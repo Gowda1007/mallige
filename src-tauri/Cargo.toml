@@ -1,7 +1,7 @@
 [package]
 name = "mallige"
 default-run = "mallige"
-version = "0.3.0"
+version = "0.3.5"
 description = "Offline Kannada phone-to-PC bridge"
 edition = "2021"
 license.workspace = true

@@ -4,13 +4,13 @@
 
 Mallige is a free, open-source, offline Kannada voice dictation and typing bridge for **Windows, macOS, and Linux** built with Tauri 2 and Rust. Press a shortcut, speak naturally in your accent, and drop clean Unicode Kannada (or Legacy Nudi ASCII for DTP apps) straight into whatever window you are using.
 
-> **Current release:** `v0.3.0` (`IndicConformer-600M CTC INT8` + `5-gram ARPA` offline engine).
+> **Current release:** `v0.3.5` (`IndicConformer-600M CTC INT8` + `mallige_lexicon_v5` offline engine, with `Zapformer-c6` `mallige-kn-v04` training & automated GitHub Pages one-click installers).
 
 ---
 
 ## Start Here
 
-1. **Install:** Download the latest Windows `.msi` / `.exe` installer (or Linux/macOS bundle) from [Releases](https://github.com/Gowda1007/mallige/releases).
+1. **Install:** Download the latest Windows `.msi` / `.exe` installer (or Linux/macOS bundle) from [Releases](https://github.com/Gowda1007/mallige/releases/latest) or the [Download Page](https://gowda1007.github.io/mallige/).
 2. **Launch:** Mallige starts quietly in your system tray with a compact floating pill.
 3. **Dictate:** Use your PC microphone or scan the QR code from your phone (`phone-qr-web/`) to stream speech straight to your cursor.
 4. **DTP / Legacy Support:** Switch between Unicode Kannada and Legacy **Nudi / Baraha** output for CorelDRAW, PageMaker, and Word.

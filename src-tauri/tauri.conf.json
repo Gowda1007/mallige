@@ -1,7 +1,7 @@
 {
   "$schema": "./gen/schemas/desktop-schema.json",
   "productName": "Mallige",
-  "version": "0.3.0",
+  "version": "0.3.5",
   "identifier": "com.mallige.desktop",
   "build": {
     "devUrl": "http://localhost:5173",
@@ -44,10 +44,10 @@
       }
     },
     "resources": {
-      "../ml/data/kannada_32district_lexicon.db": "speech/kannada_32district_lexicon.db",
-      "../ml/data/kannada_ai_suite.db": "speech/kannada_ai_suite.db",
+      "../ml/data/mallige_lexicon_v5.db": "speech/mallige_lexicon_v5.db",
       "../ml/data/dialect_lexicon_v3.json": "speech/dialect_lexicon_v3.json",
       "../ml/data/external/ATTRIBUTION.md": "speech/ATTRIBUTION.md",
+      "../ml/models/mallige-kn-v04.tzf.gz": "speech/mallige-kn-v04.tzf.gz",
       "../ml/kaggle_output/export/kannada-asr-int8/decoder_model_quantized.onnx": "speech/kannada-asr-int8/decoder_model_quantized.onnx",
       "../ml/kaggle_output/export/kannada-asr-int8/decoder_with_past_model_quantized.onnx": "speech/kannada-asr-int8/decoder_with_past_model_quantized.onnx",
       "../ml/kaggle_output/export/kannada-asr-int8/encoder_model_quantized.onnx": "speech/kannada-asr-int8/encoder_model_quantized.onnx",

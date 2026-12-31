@@ -43,11 +43,11 @@ jobs:
       - name: Create placeholder resource files for Tauri build script
         shell: bash
         run: |
-          mkdir -p ml/data/external ml/kaggle_output/export/kannada-asr-int8
+          mkdir -p ml/data/external ml/models ml/kaggle_output/export/kannada-asr-int8
           touch \
-            ml/data/kannada_32district_lexicon.db \
-            ml/data/kannada_ai_suite.db \
+            ml/data/mallige_lexicon_v5.db \
             ml/data/external/ATTRIBUTION.md \
+            ml/models/mallige-kn-v04.tzf.gz \
             ml/kaggle_output/export/kannada-asr-int8/decoder_model_quantized.onnx \
             ml/kaggle_output/export/kannada-asr-int8/decoder_with_past_model_quantized.onnx \
             ml/kaggle_output/export/kannada-asr-int8/encoder_model_quantized.onnx \

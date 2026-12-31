@@ -38,10 +38,10 @@ impl AsrMode {
 
     fn correction_threshold(self) -> f32 {
         match self {
-            Self::Formal => 0.90,
-            Self::Casual => 0.92,
+            Self::Formal => 0.94,
+            Self::Casual => 0.96,
             Self::Kanglish => 0.96,
-            Self::Unprompted => 0.93,
+            Self::Unprompted => 0.96,
         }
     }
 }
@@ -98,7 +98,12 @@ impl AsrAssets {
                 })
         });
 
-        let lexicon_db = resource("speech/kannada_32district_lexicon.db")
+        let lexicon_db = resource("speech/mallige_lexicon_v5.db")
+            .or_else(|| {
+                let v5 = workspace_data.join("mallige_lexicon_v5.db");
+                v5.is_file().then_some(v5)
+            })
+            .or_else(|| resource("speech/kannada_32district_lexicon.db"))
             .unwrap_or_else(|| workspace_data.join("kannada_32district_lexicon.db"));
         let suite_db = resource("speech/kannada_ai_suite.db")
             .unwrap_or_else(|| workspace_data.join("kannada_ai_suite.db"));
@@ -118,7 +123,7 @@ impl AsrAssets {
         let lexicon_ready = self.lexicon_db.is_file();
         let suite_ready = self.suite_db.is_file();
         AsrStatus {
-            asr_ready: model_ready && lexicon_ready && suite_ready,
+            asr_ready: model_ready && lexicon_ready,
             model_ready,
             model_dir: self.model_dir.to_string_lossy().into_owned(),
             lexicon_ready,
@@ -249,10 +254,11 @@ impl AsrRuntime {
         if slot.is_none() {
             *slot = Some(AsrEngine::load(&assets.model_dir)?);
         }
+        let filtered = highpass_120hz(samples_16khz);
         let raw = slot
             .as_mut()
             .expect("engine was loaded")
-            .transcribe(samples_16khz, mode)?;
+            .transcribe(&filtered, mode)?;
         postprocess_text(
             &raw,
             mode,
@@ -695,17 +701,19 @@ fn postprocess_text(
     }
     let lexicon = Connection::open_with_flags(lexicon_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|e| format!("Could not open the Kannada district lexicon: {e}"))?;
-    let suite = Connection::open_with_flags(suite_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(|e| format!("Could not open the Kannada AI suite: {e}"))?;
+    let suite = suite_path
+        .is_file()
+        .then(|| Connection::open_with_flags(suite_path, OpenFlags::SQLITE_OPEN_READ_ONLY).ok())
+        .flatten();
 
     let mut output = Vec::new();
     let mut previous_core = String::new();
     for token in normalized.split_whitespace() {
         let (leading, core, trailing) = split_punctuation(token);
-        let replacement = if contains_kannada(core) && !is_known_word(&lexicon, &suite, core)? {
+        let replacement = if contains_kannada(core) && !is_known_word(&lexicon, suite.as_ref(), core)? {
             suggest_word(
                 &lexicon,
-                &suite,
+                suite.as_ref(),
                 core,
                 &previous_core,
                 mode.correction_threshold(),
@@ -720,7 +728,7 @@ fn postprocess_text(
         }
     }
     let output = output.join(" ");
-    if matches!(mode, AsrMode::Formal | AsrMode::Unprompted) {
+    if matches!(mode, AsrMode::Formal) {
         Ok(apply_standard_meaning_mappings(
             &output,
             dialect_lexicon_path,
@@ -829,7 +837,26 @@ fn contains_kannada_char(ch: char) -> bool {
     matches!(ch as u32, 0x0C80..=0x0CFF)
 }
 
-fn is_known_word(lexicon: &Connection, suite: &Connection, word: &str) -> Result<bool, String> {
+fn highpass_120hz(samples: &[f32]) -> Vec<f32> {
+    // First-order IIR DC/rumble filter (~120 Hz cutoff at 16 kHz)
+    const ALPHA: f32 = 0.954;
+    let mut out = Vec::with_capacity(samples.len());
+    let mut prev_x = 0.0f32;
+    let mut prev_y = 0.0f32;
+    for &x in samples {
+        let y = ALPHA * (prev_y + x - prev_x);
+        prev_x = x;
+        prev_y = y;
+        out.push(y);
+    }
+    out
+}
+
+fn is_known_word(
+    lexicon: &Connection,
+    suite: Option<&Connection>,
+    word: &str,
+) -> Result<bool, String> {
     let exact = lexicon
         .query_row(
             "SELECT 1 FROM words WHERE word = ?1 LIMIT 1",
@@ -854,27 +881,29 @@ fn is_known_word(lexicon: &Connection, suite: &Connection, word: &str) -> Result
     if district_word {
         return Ok(true);
     }
-    for stem in candidate_stems(word) {
-        let root = suite
-            .query_row(
-                "SELECT 1 FROM kannada_roots WHERE root = ?1 LIMIT 1",
-                [&stem],
-                |_| Ok(()),
-            )
-            .optional()
-            .map_err(|e| format!("Kannada root lookup failed: {e}"))?
-            .is_some();
-        let dictionary = suite
-            .query_row(
-                "SELECT 1 FROM alar_entries WHERE entry = ?1 LIMIT 1",
-                [&stem],
-                |_| Ok(()),
-            )
-            .optional()
-            .map_err(|e| format!("Kannada dictionary lookup failed: {e}"))?
-            .is_some();
-        if root || dictionary {
-            return Ok(true);
+    if let Some(suite_conn) = suite {
+        for stem in candidate_stems(word) {
+            let root = suite_conn
+                .query_row(
+                    "SELECT 1 FROM kannada_roots WHERE root = ?1 LIMIT 1",
+                    [&stem],
+                    |_| Ok(()),
+                )
+                .optional()
+                .map_err(|e| format!("Kannada root lookup failed: {e}"))?
+                .is_some();
+            let dictionary = suite_conn
+                .query_row(
+                    "SELECT 1 FROM alar_entries WHERE entry = ?1 LIMIT 1",
+                    [&stem],
+                    |_| Ok(()),
+                )
+                .optional()
+                .map_err(|e| format!("Kannada dictionary lookup failed: {e}"))?
+                .is_some();
+            if root || dictionary {
+                return Ok(true);
+            }
         }
     }
     Ok(false)
@@ -882,7 +911,7 @@ fn is_known_word(lexicon: &Connection, suite: &Connection, word: &str) -> Result
 
 fn suggest_word(
     lexicon: &Connection,
-    _suite: &Connection,
+    _suite: Option<&Connection>,
     word: &str,
     previous: &str,
     threshold: f32,

@@ -54,19 +54,21 @@ jobs:
           npm install
           npx tsc --noEmit
 
-      - name: Fetch Stage-2 int8 ONNX & prepare bundle resources
+      - name: Fetch v0.4 weights, Lexicon v5 & ONNX bundle resources
         shell: bash
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
-          mkdir -p ml/data/external ml/kaggle_output/export/kannada-asr-int8
-          touch ml/data/kannada_32district_lexicon.db ml/data/kannada_ai_suite.db ml/data/external/ATTRIBUTION.md
+          mkdir -p ml/data/external ml/models ml/kaggle_output/export/kannada-asr-int8
+          touch ml/data/mallige_lexicon_v5.db ml/data/external/ATTRIBUTION.md ml/models/mallige-kn-v04.tzf.gz
           [ -f ml/data/dialect_lexicon_v3.json ] || echo '{}' > ml/data/dialect_lexicon_v3.json
           if [ -z "$HF_TOKEN" ]; then
-            echo "HF_TOKEN secret is required to bundle Stage-2 ONNX weights for release." >&2
+            echo "HF_TOKEN secret is required to bundle weights for release." >&2
             exit 1
           fi
           python3 -m pip install -q huggingface_hub || python -m pip install -q huggingface_hub
+          python3 -c "import os; from huggingface_hub import hf_hub_download; tok=os.environ['HF_TOKEN']; hf_hub_download('nithyanandagowda/mathadu-mallige-kannada-shards-v2','v4_dream/mallige_lexicon_v5.db',repo_type='dataset',token=tok,local_dir='ml/data'); import shutil; shutil.copy('ml/data/v4_dream/mallige_lexicon_v5.db','ml/data/mallige_lexicon_v5.db')" || true
+          python3 -c "import os; from huggingface_hub import hf_hub_download; tok=os.environ['HF_TOKEN']; p=hf_hub_download('nithyanandagowda/mathadu-mallige-kannada-shards-v2','v4_dream/mallige-kn-v04.tzf.gz',repo_type='dataset',token=tok,local_dir='ml/models'); import shutil; shutil.copy(p,'ml/models/mallige-kn-v04.tzf.gz')" || true
           (python3 -c "import os; from huggingface_hub import snapshot_download; snapshot_download('nithyanandagowda/mathadu-mallige-checkpoints-v2', allow_patterns=['export/kannada-asr-int8/*'], local_dir='ml/kaggle_output', token=os.environ['HF_TOKEN'])" || python -c "import os; from huggingface_hub import snapshot_download; snapshot_download('nithyanandagowda/mathadu-mallige-checkpoints-v2', allow_patterns=['export/kannada-asr-int8/*'], local_dir='ml/kaggle_output', token=os.environ['HF_TOKEN'])")
           cp -n ml/kaggle_output/export/kannada-asr-int8/tokenizer.json ml/kaggle_output/export/kannada-asr-int8/prompt_tokens.json 2>/dev/null || true
 
@@ -77,7 +79,30 @@ jobs:
         with:
           tagName: v__VERSION__
           releaseName: 'Mallige v__VERSION__'
-          releaseBody: 'Automated cross-platform installer release (Windows x64, Linux x64, macOS Apple Silicon & Intel).'
-          releaseDraft: true
+          releaseBody: 'Automated cross-platform installer release (Windows x64 .msi/.exe, Linux x64 .AppImage/.deb, macOS Apple Silicon & Intel .dmg) powered by Mallige Kannada v0.4.'
+          releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}
+
+  publish-download-page:
+    needs: publish-tauri
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Build one-click download page
+        shell: bash
+        env:
+          REPO: ${{ github.repository }}
+        run: |
+          mkdir -p _site
+          python3 -c "import os; r=os.environ['REPO']; open('_site/index.html','w').write(f'<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Mallige Kannada ASR — Download</title><style>body{{font-family:system-ui,sans-serif;max-width:720px;margin:48px auto;padding:0 20px;background:#0f172a;color:#e2e8f0}}h1{{color:#38bdf8}}.btn{{display:inline-block;margin:8px 8px 8px 0;padding:12px 20px;background:#0284c7;color:#fff;text-decoration:none;border-radius:8px;font-weight:600}}.card{{background:#1e293b;padding:20px;border-radius:12px;margin-top:20px}}</style></head><body><h1>Mallige Kannada ASR</h1><p>Offline, multi-dialect Kannada voice dictation desktop installers.</p><div class=\"card\"><a class=\"btn\" href=\"https://github.com/{r}/releases/latest\">One-Click Latest Installers (Windows / macOS / Linux)</a></div></body></html>')"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4

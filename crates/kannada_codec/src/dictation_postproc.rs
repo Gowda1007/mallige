@@ -41,9 +41,29 @@ const KANGLISH_RUNTIME_MAP: &[(&str, &str)] = &[
     ("ಟಿಕ್ ಟಾಕ್", "TikTok"),
     ("ಇಂಟರ್ನೆಟ್", "internet"),
     ("ಕಂಪ್ಯೂಟರ್", "computer"),
+    ("ಲ್ಯಾಪ್ಟಾಪ್", "laptop"),
+    ("ಸಾಫ್ಟ್ವೇರ್", "software"),
     ("ಡೆಡ್ಲೈನ್", "deadline"),
     ("ಪ್ರಾಜೆಕ್ಟ್", "project"),
+    ("ಅಪಾಯಿಂಟ್ಮೆಂಟ್", "appointment"),
+    ("ಪಾಸ್ವರ್ಡ್", "password"),
+    ("ಡೌನ್ಲೋಡ್", "download"),
+    ("ಅಪ್ಲೋಡ್", "upload"),
+    ("ಲಾಗಿನ್", "login"),
     ("ಮೀಟಿಂಗ್", "meeting"),
+    ("ಲೊಕೇಶನ್", "location"),
+    ("ಡೆಲಿವರಿ", "delivery"),
+    ("ಪೇಮೆಂಟ್", "payment"),
+    ("ಪ್ರಾಬ್ಲಮ್", "problem"),
+    ("ಇಂಜಿನಿಯರ್", "engineer"),
+    ("ಅಕೌಂಟ್", "account"),
+    ("ಕ್ಯಾನ್ಸಲ್", "cancel"),
+    ("ಕನ್ಫರ್ಮ್", "confirm"),
+    ("ಸ್ಟಾರ್ಟಪ್", "startup"),
+    ("ಚಾನೆಲ್", "channel"),
+    ("ವಿಡಿಯೋಸ್", "videos"),
+    ("ಮ್ಯೂಟ್", "mute"),
+    ("ಆರ್ಡರ್", "order"),
     ("ಮೆಸೇಜ್", "message"),
     ("ಮೊಬೈಲ್", "mobile"),
     ("ಲೋಕಾಲಿಟಿ", "locality"),
@@ -64,10 +84,30 @@ const KANGLISH_RUNTIME_MAP: &[(&str, &str)] = &[
 
 /// Apply deterministic post-processing rules to a raw Kannada ASR transcript.
 pub fn post_process_dictation(raw: &str, opts: PostProcOptions) -> String {
-    let mut text = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    // Strip zero-width joiners and trailing cutoff apostrophes from stream boundaries
+    let cleaned = raw.replace(['\u{200c}', '\u{200d}'], "");
+    let mut text = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.ends_with('\'') && text.len() > 1 {
+        text = text.trim_end_matches('\'').trim_end().to_string();
+    }
     if text.is_empty() {
         return text;
     }
+    // Collapse 3+ consecutive identical word repetitions (decoder loop guard)
+    let mut deduped: Vec<&str> = Vec::new();
+    let mut run_len = 0usize;
+    for w in text.split(' ') {
+        if deduped.last().copied() == Some(w) {
+            run_len += 1;
+            if run_len <= 2 {
+                deduped.push(w);
+            }
+        } else {
+            run_len = 1;
+            deduped.push(w);
+        }
+    }
+    text = deduped.join(" ");
 
     if opts.strip_leading_fillers {
         loop {
@@ -232,5 +272,17 @@ mod tests {
             post_process_dictation("ಇದು ಚೆನ್ನಾಗಿದೆ.", PostProcOptions::default()),
             "ಇದು ಚೆನ್ನಾಗಿದೆ."
         );
+    }
+
+    #[test]
+    fn cleans_zwj_trailing_apostrophe_and_repetition_loops() {
+        let out = post_process_dictation(
+            "ಲ್ಯಾಪ್\u{200c}ಟಾಪ್ ಲಾಗಿನ್ ಲಾಗಿನ್ ಲಾಗಿನ್ ಲಾಗಿನ್'",
+            PostProcOptions {
+                kanglish_to_english: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(out, "laptop login login");
     }
 }

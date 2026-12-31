@@ -2,10 +2,12 @@
 
 All notable changes to **Mallige** are documented in this file.
 
-## [Unreleased]
+## [0.3.5] — 2026-12-31
 ### Added
 - Hex-style `DictationFsm` (`Hold >= 350ms` vs `Tap < 350ms`) with `global_start_mic` / `global_stop_mic` sync and a 15-second one-click `↩ Undo` window in both the desktop card and floating pill.
-- Runtime dictation post-processing (`crates/kannada_codec/src/dictation_postproc.rs`): spoken punctuation, safe leading-filler cleanup, and `Casual` / `Formal` / `Kanglish` style switcher.
+- Runtime dictation post-processing (`crates/kannada_codec/src/dictation_postproc.rs`): spoken punctuation, safe leading-filler cleanup, 45-entry Kanglish toggle, ZWJ/repetition-loop cleanup, and `Casual` / `Formal` / `Kanglish` style switcher.
+- `120 Hz` DC/rumble high-pass pre-filter in `src-tauri/src/asr.rs`, dialect-preserving correction thresholds, and `mallige_lexicon_v5.db` commercial-safe lexicon wiring (ODbL `kannada_ai_suite.db` no longer required for release).
+- `Zapformer-c6` (`mallige-kn-v04.tzf.gz`) sidecar hook (`ml/tinyasr_sidecar.py`), automated GitHub Pages one-click installer deployment (`release.yml`), and multi-LLM CI watcher (`ml/github_ci_watch_swarm.py`).
 - Standalone web mic + in-browser 16 kHz mono WAV audio/video transcriber on `phone-qr-web` with a collapsed-by-default CC-BY-4.0 opt-in contribution gate.
 - `CODEOWNERS`, DCO `Signed-off-by` CI workflow, and `docs/CONTRIBUTION_AND_PRIVACY.md`.
 

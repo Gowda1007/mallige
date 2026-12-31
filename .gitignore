@@ -49,3 +49,9 @@ Thumbs.db
 /ml/kaggle_export_recovery/
 /ml/kaggle_output/multi_accent_unprompted.json
 /ml/kernel-metadata.json
+/ml/models/
+.agents/WORKLOG.jsonl
+.agents/ai_provider_quota_log.jsonl
+.agents/ai_quota_snapshot.json
+.agents/v040_drafts/
+.agents/ci_autofix_patch.diff

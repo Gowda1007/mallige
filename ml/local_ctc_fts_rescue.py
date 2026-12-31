@@ -117,7 +117,9 @@ _ALIAS_MAP = {
     "Shimoga": "Shivamogga",
     "Tumkur": "Tumakuru",
     "Mysore": "Mysuru",
+    "Chikkaballapur": "Chikkaballapura",
     "Bangalore Rural": "Bengaluru Rural",
+    "Bangalore Urban": "Bengaluru Urban",
 }
 _NEWS_MARKERS = ("ಬ್ರೇಕಿಂಗ್ ನ್ಯೂಸ್", "ನಮಸ್ಕಾರ ವೀಕ್ಷಕರೇ", "ಪ್ರಮುಖ ಸುದ್ದಿಗಳು", "ನೇರ ಪ್ರಸಾರ", "ಪಬ್ಲಿಕ್ ಟಿವಿ", "ಟಿವಿ9")
 _PHONETIC_TRANS = str.maketrans({"ೆ": "ಿ", "ಟ": "ತ", "ಡ": "ದ", "ಳ": "ಲ", "ಶ": "ಸ", "ಷ": "ಸ"})
@@ -400,10 +402,192 @@ def cmd_cluster_speakers(db_path: Path, out_dir: Path, batch_size: int, sim_thre
     print(f"Clustered {len(rows)} GOLD clips into {len(centroids)} speaker clusters ({over_cap} clusters exceed cap={max_per_cluster}).")
 
 
-def cmd_export_shards(db_path: Path, out_dir: Path) -> None:
-    """Export open 9+ dialect-class JSONL shards with News cap & ZeroShot_Holdout (<30 clips)."""
-    from build_gold_benchmark_v2 import classify_dialect_tag
+_DISTRICT_TO_MACRO = {
+    "Belagavi": "Kittur Karnataka", "Bagalkot": "Kittur Karnataka", "Dharwad": "Kittur Karnataka",
+    "Gadag": "Kittur Karnataka", "Haveri": "Kittur Karnataka", "Vijayapura": "Kittur Karnataka",
+    "Uttara Karnataka": "Kittur Karnataka", "Uttara_Karnataka": "Kittur Karnataka", "Kittur Karnataka": "Kittur Karnataka",
+    "Ballari": "Kalyana Karnataka", "Bidar": "Kalyana Karnataka", "Kalaburagi": "Kalyana Karnataka",
+    "Koppal": "Kalyana Karnataka", "Raichur": "Kalyana Karnataka", "Vijayanagara": "Kalyana Karnataka",
+    "Yadgir": "Kalyana Karnataka", "Kalyana Karnataka": "Kalyana Karnataka", "Kalyana_Karnataka": "Kalyana Karnataka",
+    "Chamarajanagar": "Old Mysuru", "Chikkaballapura": "Old Mysuru", "Hassan": "Old Mysuru",
+    "Kolar": "Old Mysuru", "Mandya": "Old Mysuru", "Mysuru": "Old Mysuru", "Ramanagara": "Old Mysuru",
+    "Tumakuru": "Old Mysuru", "Old_Mysuru": "Old Mysuru", "Old Mysuru": "Old Mysuru",
+    "Dakshina Kannada": "Karavali / Coastal", "Udupi": "Karavali / Coastal", "Uttara Kannada": "Karavali / Coastal",
+    "NorthSouthGoa": "Karavali / Coastal", "Karavali_Malnad": "Karavali / Coastal", "Karavali / Coastal": "Karavali / Coastal",
+    "Chikkamagaluru": "Malnad & Central", "Chitradurga": "Malnad & Central", "Davanagere": "Malnad & Central",
+    "Kodagu": "Malnad & Central", "Shivamogga": "Malnad & Central", "Malnad & Central": "Malnad & Central",
+    "Bengaluru Urban": "Bengaluru / Kanglish", "Bengaluru Rural": "Bengaluru / Kanglish",
+    "Urban_Kanglish": "Bengaluru / Kanglish", "Bengaluru & East": "Bengaluru / Kanglish",
+    "Kanglish / Urban": "Bengaluru / Kanglish", "Bengaluru / Kanglish": "Bengaluru / Kanglish",
+    "Standard / Formal": "Standard / Formal", "Formal-Read": "Standard / Formal",
+    "Pan-Karnataka-Casual": "Pan-Karnataka-Casual", "Pan-Karnataka-General": "Pan-Karnataka-General", "News_Broadcast": "News_Broadcast",
+}
 
+_EXTENDED_DIALECT_PATTERNS: dict[str, dict[str, float]] = {
+    "Kittur Karnataka": {
+        "ಐತಿ": 3.0, "ಅಯ್ತಿ": 3.2, "ಐತ್ರಿ": 3.5, "ಅದಾವೆ": 3.5, "ಅದವು": 3.2,
+        "ಅದಾನ": 3.2, "ಅದಾಳ": 3.2, "ಅದಾರ": 3.2, "ಆತು": 2.8, "ಬ್ಯಾರೆ": 2.5,
+        "ಉಳ್ಳಾಗಡ್ಡೆ": 3.0, "ಮನ್ಯಾಗ": 2.6, "ಹೌದಲ್ರಿ": 3.5, "ಅಲ್ರಿ": 2.6,
+        "ಅಂತಂದ್ರ": 2.6, "ಅಂತಂದ್ರೆ": 2.4, "ನೋಡಕ್": 3.2, "ಮಾಡ್ಯಾರ": 3.5,
+        "ಹಾಕ್ಯಾರ": 3.5, "ಕುಂತೀವಿ": 3.5, "ನೋಡ್ರಿ": 3.2, "ಚಲೋ": 3.0,
+        "ಇರ್ತೈತಿ": 3.2, "ಆಗೈತಿ": 3.0, "ತಿಳಿದೈತಿ": 3.2, "ಗೊತ್ತೈತಿ": 3.2,
+        "ಉಣಕೈತಿ": 3.5, "ಹೋದ್ವಿ": 2.8, "ಒಳಗ": 2.5, "ಮತ್ತ": 2.8,
+        "ಮಸ್ತ್": 2.6, "ಬಾಜು": 2.8, "ಬಂದಾನ": 2.8, "ಹೋದಾನ": 2.8,
+        "ಮಾಡಿದಾನ": 2.8, "ಬೆಳಗಾಂ": 3.5, "ಚಿತ್ರದಾಗ": 3.0, "ನ್ಯಾಗ": 2.8,
+    },
+    "Kalyana Karnataka": {
+        "ಅಂತಂದೇಳಿ": 3.8, "ನೋಡೋದಾದ್ರೆ": 3.2, "ಅನ್ಸತ್ತೆ": 3.0, "ಮಾಡ್ದೆ": 2.8,
+        "ರೈತ್ರ": 3.2, "ಹೇಳ್ತಿದ್ರು": 2.6, "ಹೋಗ್ತಿವಿ": 2.6, "ಮಾಡ್ತಿರ್ತೀವಿ": 2.6,
+        "ಮಾಡಿರ್ತೀನಿ": 2.6, "ಆಗೇತಿ": 3.5, "ಹತ್ತೇತಿ": 3.5, "ಬಂದಿವಿ": 3.2,
+        "ಹೋಗಿವಿ": 3.2, "ಹೌದಿಲ್ಲ": 3.2, "ಇಲ್ಲರಿ": 2.8, "ಇಲ್ರಿ": 2.8,
+        "ಹೌದ್ರೀ": 2.6, "ಯಾಕ್ರೀ": 2.6, "ಏನ್ರಿ": 2.6, "ಮಾಡ್ರಿ": 2.6,
+        "ಬರ್ರಿ": 2.4, "ಹೋಗ್ರಿ": 2.4, "ಹೊಂಟೀನಿ": 2.8, "ಹೊಂಟೀವಿ": 3.0, "ಅದಾವ್ರಿ": 3.2, "ಜಲ್ದಿ": 2.5,
+        "ಮೆಕ್ಕೆಜೋಳ": 2.6, "ತುಂಬಾನೆ": 2.5, "ಯಾಕಂತಂದರೆ": 2.5,
+    },
+    "Old Mysuru": {
+        "ಕಣ್ರಿ": 3.5, "ಕಣ್ರೀ": 3.5, "ಕಣೋ": 3.2, "ಅಯ್ತದೆ": 3.2, "ಬತ್ತೀನಿ": 3.2,
+        "ತಗೊಂಡಿದ್ದೆ": 3.0, "ಅವ್ಳು": 3.5, "ನಮ್ಮಕ್ಕ": 3.2, "ಮಾಡೋಲ್ಲ": 3.2,
+        "ಇರೋಲ್ಲ": 2.4, "ಬರೋಲ್ಲ": 2.4, "ಅಂದ್ಬಿಟ್ಟು": 3.2, "ಸಖತ್ತು": 3.0,
+        "ತುಂಬನೇ": 2.5, "ಚೆನ್ನಾಗೈತೆ": 2.5, "ಮಾಡ್ಬೌದು": 2.5, "ನೋಡ್ಬೋದಾಗಿದೆ": 3.5,
+        "ಮೈಸೂರಲ್ಲಿ": 3.2, "ಕನ್ನಡನ": 3.0, "ಬಂದಿದ್ದೀವಿ": 2.6, "ಹೋಗಿದ್ದೀವಿ": 2.5,
+        "ಮಾಡ್ಕೊಳ್ತೀವಿ": 2.6, "ಅದಾದ್ಮೇಲೆ": 2.6, "ಅಲ್ಲವಾ": 2.4, "ತಗೊ": 2.6,
+    },
+    "Karavali / Coastal": {
+        "ಮಾರಾಯ್ರೆ": 4.0, "ಮಾರಾಯ": 3.8, "ಎಂತದು": 3.8, "ಎಂತಾ": 3.2,
+        "ಬಪ್ಪ": 3.5, "ಹೋಪ": 3.5, "ಉಂಟಲ್ಲ": 3.8, "ಉಂಟು": 2.1,
+        "ಏನಾಗ್ತದೆ": 2.8, "ಹೇಳುದಂದ್ರೆ": 3.8, "ತೆಗೆಯಬೌದು": 3.2, "ನೋಡಬೌದು": 3.2,
+        "ಬಳಸ್ತೇವೆ": 3.0, "ಹೇಳೋದಿಲ್ಲ": 2.8, "ಈಗಿಂದು": 3.0, "ಕೊಡುವಂತದ್ದು": 2.8,
+        "ಒಳ್ಳೆಯದಾಗ್ತದೆ": 2.6, "ಕೊಂಕಣಿ": 2.6, "ತಂಬುಳಿ": 3.2,
+    },
+    "Malnad & Central": {
+        "ಹೋಗ್ತೇನೆ": 3.2, "ಎಂತಕೆ": 3.5, "ಅನ್ಕೊತಿನಿ": 3.0, "ತೆಗಿತೀನಿ": 3.2,
+        "ಆಡೋಕ್ಕೆ": 2.8, "ಸೇವೆಗಳಿದ್ದಾವೆ": 3.2, "ಬೆಳೀತಕ್ಕಂಥ": 3.2, "ಬರೀತೀನಿ": 2.8,
+        "ಅದರಾಗೆ": 3.2, "ಮಾಡ್ತಾರಂತೆ": 3.0, "ಹೇಳೋದಾದ್ರೆ": 2.8, "ಬರಿಬೋದು": 3.0,
+        "ಅದಲ್ಲದೇನೆ": 3.0, "ಸಂಗತಿಗಳ್ನ": 3.0, "ಇಟ್ಟಿದ್ದೀರಾ": 2.8, "ಹೇಳುತ್ತೆ": 2.5,
+    },
+}
+
+_REGIONAL_PHRASES: dict[str, dict[str, float]] = {
+    "Kittur Karnataka": {"ಹೌದಾ ರೀ": 2.8},
+    "Karavali / Coastal": {"ದಕ್ಷಿಣ ಕನ್ನಡ": 1.6},
+}
+
+_STD_NOUN_EXCLUDE = {"ವಿಸ್ತಾರ", "ವಕ್ತಾರ", "ಅವತಾರ", "ಪ್ರತಾರ", "ನಿರಂತರ", "ಮತದಾರ", "ಗುತ್ತಿಗೆದಾರ", "ಜಹಗೀರದಾರ"}
+
+_MORPH_SUFFIX_RULES: dict[str, tuple[tuple[str, float], ...]] = {
+    "Kittur Karnataka": (
+        ("ತೈತಿ", 2.8), ("ೈತಿ", 2.4), ("್ಯಾರ", 3.0), ("್ತಾರ", 2.5),
+        ("ಡ್ರಿ", 2.5), ("ವ್ರಿ", 3.0), ("ಡಕ್", 2.8), ("್ತವು", 2.5),
+        ("ತತಿ", 2.8), ("ೊಳಗ", 2.6), ("ರದಾಗ", 3.0), ("್ನ್ಯಾಗ", 2.8),
+    ),
+    "Kalyana Karnataka": (("ದೇಳಿ", 3.2), ("ಾಗೇತಿ", 3.2), ("ತ್ತೇತಿ", 3.2)),
+    "Old Mysuru": (("ಂಬನೇ", 2.5),),
+}
+
+_URBAN_KANGLISH_TOKENS = {
+    "ಆಫೀಸ್", "ಮೀಟಿಂಗ್", "ಲಾಗಿನ್", "ಅಪ್ಲೋಡ್", "ಸಬ್ಸ್ಕ್ರೈಬ್", "ಪ್ರಾಬ್ಲಮ್", "ಪ್ರಾಜೆಕ್ಟ್",
+    "ಸಾಫ್ಟ್‌ವೇರ್", "ಲ್ಯಾಪ್‌ಟಾಪ್", "ಅಪಾರ್ಟ್ಮೆಂಟ್", "ಡೆಡ್‌ಲೈನ್", "ಮ್ಯೂಟ್", "ಲೊಕೇಶನ್",
+    "ವೀಕೆಂಡ್", "ಮಾರ್ನಿಂಗ್", "ಗ್ರೀನರಿ", "ಎಕ್ಸಿಬಿಷನ್", "ಕನ್ಫರ್ಮ್", "ಕ್ಯಾನ್ಸಲ್",
+    "ಡೆಲಿವರಿ", "ಬೆಂಗಳೂರಲ್ಲಿ", "ಬೆಂಗಳೂರಿನಲ್ಲಿ", "ಚಾನೆಲ್", "ಕಮೆಂಟ್", "ಪಾಸ್ವರ್ಡ್",
+    "ಇಂಟರ್ನೆಟ್", "ಡೌನ್‌ಲೋಡ್", "ಡೌನ್ಲೋಡ್", "ಇಂಜಿನಿಯರ್", "ಕಂಪ್ಯೂಟರ್", "ಮೆಟ್ರೋ", "ಟ್ರಾಫಿಕ್",
+    "ಬ್ರೋ", "ಡ್ಯೂಡ್", "ಗಾಯ್ಸ್", "ಟೆನ್ಷನ್", "ಬ್ಯುಸಿ", "ಪೇಮೆಂಟ್", "ಅಕೌಂಟ್",
+    "ಆರ್ಡರ್", "ಫ್ಯಾನ್", "ಬಿಲ್ಡಿಂಗ್", "ಫುಟ್ಪಾತ್", "ಬ್ರಿಡ್ಜ್", "ಸ್ಲಿಪ್ಪರ್ಸ್ಗಳ",
+    "ವೆಲ್ಕಮ್", "ಎವ್ರಿ", "ಫ್ರೆಂಡ್ಸ್", "ಡಿಸ್ಕಸ್", "ಕ್ಲಿಕ್", "ಸ್ಟಾರ್ಟ್", "ವಿಡಿಯೋಸ್",
+}
+
+_CASUAL_PAN_TOKENS = {
+    "ಮಾಡ್ತೀನಿ", "ಹೋಗ್ತೀನಿ", "ಬರ್ತೀನಿ", "ಕೇಳ್ತೀನಿ", "ಹೇಳ್ತೀನಿ", "ತಗೋ", "ತಗೊಳ್ತೀನಿ",
+    "ಆಗ್ತದೆ", "ಬರ್ತದೆ", "ಹೋಗ್ತದೆ", "ಇರ್ತದೆ", "ಆಗುತ್ತೆ", "ಬರುತ್ತೆ", "ಹೋಗುತ್ತೆ",
+    "ಗೊತ್ತಾಯ್ತು", "ಆಯ್ತಲ್ವ", "ಹ್ಞೂ", "ಗೊತ್ತಾ", "ಹೌದಾ", "ಮಾಡ್ಕೊಂಡು", "ತಗೊಂಡ್",
+    "ಮಾಡ್ತಾರೆ", "ಬರ್ತಾರೆ", "ಹೇಳ್ತಾರೆ", "ಬಂದಿದ್ರು", "ಹೋದ್ರು", "ಬಂದ್ರು", "ಮಾಡಿದ್ರು",
+}
+_CASUAL_PAN_SUFFIXES = ("್ತೀನಿ", "್ತೀವಿ", "್ತಾರೆ", "್ತದೆ", "ುತ್ತೆ", "್ತಿಲ್ಲ", "ೋದು", "ೋಕ್ಕೆ", "್ಕೊಂಡು")
+
+_FORMAL_TOKENS = {
+    "ಮಾಡುತ್ತದೆ", "ಆಗುತ್ತದೆ", "ಬರುತ್ತದೆ", "ಇರುತ್ತದೆ", "ನೀಡುತ್ತದೆ", "ಬಳಸಲಾಗುತ್ತದೆ",
+    "ಎನ್ನಲಾಗಿದೆ", "ಕರೆಯಲಾಗುತ್ತದೆ", "ಅಂತಾರಾಷ್ಟ್ರೀಯ", "ಪ್ರಧಾನಮಂತ್ರಿ", "ಸುದ್ದಿಗಾರರೊಂದಿಗೆ",
+    "ಉಪಮುಖ್ಯಮಂತ್ರಿ", "ಮುಖ್ಯಾಂಶಗಳು",
+}
+_FORMAL_SUFFIXES = ("ುತ್ತದೆ", "ುತ್ತಾರೆ", "ುತ್ತೇವೆ", "ುತ್ತೇನೆ", "ಲಾಗುತ್ತದೆ")
+
+_LATIN_IGNORE = {
+    "utc", "gmt", "ist", "usb", "cpu", "gpu", "led", "lcd", "ram", "rom",
+    "atm", "upi", "gst", "emi", "pin", "otp", "sim", "pdf", "app", "url",
+    "uid", "sms", "mms", "bps", "fps", "mhz", "ghz", "khz", "wav", "mp3",
+    "aac", "rgb", "std", "isd", "rto", "bbc", "cnn", "ndtv",
+}
+
+
+_KANGLISH_CAPTION_EXCLUDE = {"ಫೋಟೋ", "ಕಲರ್", "ಸೊ", "ಗಾರ್ಡನ್", "ಡೆಕೋರೇಷನ್", "ವೈಟ್", "ಗೇಟ್", "ಬಿಲ್ಡಿಂಗ್", "ಬೋರ್ಡ್", "ಪಾರ್ಕ್"}
+_KANGLISH_WORDS_CACHE: set[str] | None = None
+
+
+def _load_kanglish_cues() -> set[str]:
+    global _KANGLISH_WORDS_CACHE
+    if _KANGLISH_WORDS_CACHE is None:
+        if KANGLISH_PATH.exists():
+            raw = json.loads(KANGLISH_PATH.read_text(encoding="utf-8"))
+            _KANGLISH_WORDS_CACHE = {k for k in raw.keys() if len(k) >= 3 and k not in _KANGLISH_CAPTION_EXCLUDE}
+        else:
+            _KANGLISH_WORDS_CACHE = set()
+    return _KANGLISH_WORDS_CACHE
+
+
+def macro_dialect_group(tag: str) -> str:
+    c = canonical_district(tag)
+    return _DISTRICT_TO_MACRO.get(c, c or "unknown")
+
+
+def infer_text_region(text: str, extra_vocab: dict[str, str] | None = None) -> str:
+    """Detect dialect region with exact-token matching, zero formal/casual overlap, Kanglish regional-guard, and Pan-Karnataka-Casual vs Standard/Formal separation."""
+    import re
+    scores: dict[str, float] = {}
+    toks = re.findall(r"[\u0C80-\u0CFF]+|[A-Za-z0-9]+", text or "")
+    tok_set = set(toks)
+    for region, cues in _EXTENDED_DIALECT_PATTERNS.items():
+        sc = sum(w for cue, w in cues.items() if cue in tok_set)
+        if sc > 0:
+            scores[region] = scores.get(region, 0.0) + sc
+    for region, phs in _REGIONAL_PHRASES.items():
+        sc = sum(w for ph, w in phs.items() if ph in text)
+        if sc > 0:
+            scores[region] = scores.get(region, 0.0) + sc
+    for tok in toks:
+        if len(tok) >= 5 and tok not in _STD_NOUN_EXCLUDE:
+            for region, suf_list in _MORPH_SUFFIX_RULES.items():
+                for suf, w in suf_list:
+                    if tok.endswith(suf):
+                        scores[region] = scores.get(region, 0.0) + w
+                        break
+        if extra_vocab:
+            reg = extra_vocab.get(tok)
+            if reg and reg in _EXTENDED_DIALECT_PATTERNS:
+                scores[reg] = scores.get(reg, 0.0) + 1.0
+    if scores:
+        ranked = sorted(scores.items(), key=lambda kv: -kv[1])
+        if ranked[0][1] >= 2.4 and (len(ranked) == 1 or ranked[0][1] >= ranked[1][1] * 1.35):
+            return ranked[0][0]
+
+    # Urban/Code-Switched Kanglish ONLY when no regional dialect reached >= 2.0
+    if max(scores.values(), default=0.0) < 2.0:
+        latin_words = [t for t in toks if re.match(r"^[A-Za-z]{3,}$", t) and t.lower() not in _LATIN_IGNORE]
+        u_hits = sum(1 for t in tok_set if t in _URBAN_KANGLISH_TOKENS)
+        if len(latin_words) >= 2 or (any(len(w) >= 4 for w in latin_words) and (u_hits >= 1 or len(toks) >= 4)) or u_hits >= 2:
+            return "Urban_Kanglish"
+
+    if scores:
+        return ""
+    f_sc = sum(1 for t in tok_set if t in _FORMAL_TOKENS) + sum(1 for t in toks if len(t) >= 6 and t.endswith(_FORMAL_SUFFIXES))
+    c_sc = sum(1 for t in tok_set if t in _CASUAL_PAN_TOKENS) + sum(1 for t in toks if len(t) >= 5 and t.endswith(_CASUAL_PAN_SUFFIXES))
+    if f_sc >= 1 and c_sc == 0:
+        return "Standard / Formal"
+    if c_sc >= 1 and f_sc == 0:
+        return "Pan-Karnataka-Casual"
+    return ""
+
+
+def cmd_export_shards(db_path: Path, out_dir: Path) -> None:
+    """Export open balanced 9+ dialect-class JSONL shards with News cap, speaker propagation & ZeroShot_Holdout."""
     conn = sqlite3.connect(str(db_path), timeout=30)
     shard_dir = out_dir / "dialect_shards"
     shard_dir.mkdir(parents=True, exist_ok=True)
@@ -416,17 +600,56 @@ def cmd_export_shards(db_path: Path, out_dir: Path) -> None:
         f"SELECT clip_id, source, split, district, duration_sec, wav_path, gold_ref, {sel_sc} FROM clips WHERE status='GOLD' AND gold_ref != ''"
     ).fetchall()
 
-    # Tag & canonicalize
+    # Pass 1: text-level dialect identification + gather per-YT-video & per-speaker regional votes
+    vid_votes: dict[str, dict[str, int]] = {}
+    spk_votes: dict[int, dict[str, int]] = {}
+    prelim: list[tuple] = []
+    for cid, src, sp, dist, dur, wp, gref, spk_c in rows:
+        # Drop non-Kannada (e.g., Hindi/Telugu) YouTube clips transliterated into Kannada script
+        g_toks = set((gref or "").split())
+        if len(g_toks & {"ಕೆಲಿಯ", "ಕೆಲಿಯೆ", "ಮೇರೆ", "ಕರೆಂಗೆ", "ಬತಾಜಿ", "ಕ್ಯಾ", "ನಹಿ", "ಹೋಗಾ", "ಕರ್ನಾ"}) >= 2:
+            continue
+        if any(m in gref for m in _NEWS_MARKERS):
+            prelim.append((cid, src, sp, dist, "News_Broadcast", dur, wp, gref, spk_c))
+            continue
+        inferred = ""
+        if src == "vaani_kanglish":
+            inferred = infer_text_region(gref)
+            if inferred in ("", "Pan-Karnataka-Casual", "Standard / Formal"):
+                inferred = "Bengaluru / Kanglish"
+        elif dist in ("", "unknown", "Pan-Karnataka-YT") or src == "yodas3":
+            inferred = infer_text_region(gref)
+        raw_tag = inferred if inferred else ("" if src == "yodas3" else dist)
+        if cid.startswith("yodas3_kn_") and inferred and inferred not in ("Standard / Formal", "Pan-Karnataka-Casual"):
+            parts = cid.split("_")
+            if len(parts) >= 4:
+                vid = parts[2]
+                vid_votes.setdefault(vid, {})[inferred] = vid_votes.get(vid, {}).get(inferred, 0) + 1
+        if spk_c is not None and spk_c >= 0 and raw_tag not in ("", "unknown", "Pan-Karnataka-YT", "Standard / Formal", "Pan-Karnataka-Casual"):
+            spk_votes.setdefault(spk_c, {})[raw_tag] = spk_votes.get(spk_c, {}).get(raw_tag, 0) + 1
+        prelim.append((cid, src, sp, dist, raw_tag, dur, wp, gref, spk_c))
+
+    def _majority_region(vmap: dict[str, int] | None) -> str:
+        if not vmap:
+            return ""
+        ranked = sorted(vmap.items(), key=lambda kv: -kv[1])
+        tot = sum(vmap.values())
+        if ranked[0][1] >= 1 and (len(ranked) == 1 or ranked[0][1] >= 0.6 * tot):
+            return ranked[0][0]
+        return ""
+
+    # Tag & canonicalize (Propagating verified video/speaker regions onto general narration clips cleanly)
     tagged = []
     train_class_counts: dict[str, int] = {}
     spk_counts: dict[int, int] = {}
     news_kept = 0
     spk_dropped = 0
+    propagated = 0
     max_news = max(20, int(0.05 * len(rows)))
 
     import re
     dangling_re = re.compile(r"^[\u0CBE-\u0CCD]")
-    for cid, src, sp, dist, dur, wp, gref, spk_c in rows:
+    for cid, src, sp, orig_dist, raw_tag, dur, wp, gref, spk_c in prelim:
         if dangling_re.match(gref.strip()) or len(gref.strip()) < 5:
             continue
         if spk_c is not None and spk_c >= 0 and str(sp).startswith("train_"):
@@ -441,9 +664,19 @@ def cmd_export_shards(db_path: Path, out_dir: Path) -> None:
             news_kept += 1
             tag = "News_Broadcast"
         else:
-            raw_tag = classify_dialect_tag(gref) if dist == "Pan-Karnataka-YT" else dist
-            if (not raw_tag or raw_tag == "unknown") and src in ("fleurs", "shrutilipi", "openslr79"):
-                raw_tag = "Standard / Formal"
+            if raw_tag in ("", "unknown", "Pan-Karnataka-YT"):
+                prop = ""
+                if cid.startswith("yodas3_kn_"):
+                    prop = _majority_region(vid_votes.get(cid.split("_")[2]))
+                if not prop and spk_c is not None and spk_c >= 0:
+                    prop = _majority_region(spk_votes.get(spk_c))
+                if prop:
+                    raw_tag = prop
+                    propagated += 1
+                elif src in ("fleurs", "shrutilipi", "openslr79"):
+                    raw_tag = "Standard / Formal"
+                else:
+                    raw_tag = "Pan-Karnataka-General"
             tag = canonical_district(raw_tag)
         kind = "train" if str(sp).startswith("train_") else "bench"
         if kind == "train":
@@ -457,6 +690,7 @@ def cmd_export_shards(db_path: Path, out_dir: Path) -> None:
         key = f"{kind}_{effective_tag}".replace(" ", "_").replace("/", "_")
         buckets.setdefault(key, []).append({
             "clip_id": cid, "source": src, "split": sp, "dialect_class": tag,
+            "macro_class": macro_dialect_group(tag),
             "duration_sec": dur, "wav_path": wp, "ref": gref,
         })
     for key, items in sorted(buckets.items()):
@@ -464,7 +698,7 @@ def cmd_export_shards(db_path: Path, out_dir: Path) -> None:
         with p.open("w", encoding="utf-8") as f:
             for it in items:
                 f.write(json.dumps(it, ensure_ascii=False) + "\n")
-    print(f"Exported {len(tagged)} GOLD clips (news_kept={news_kept}, spk_capped={spk_dropped}) across {len(buckets)} dialect-class shards -> {shard_dir}")
+    print(f"Exported {len(tagged)} GOLD clips (propagated={propagated}, news_kept={news_kept}, spk_capped={spk_dropped}) across {len(buckets)} dialect-class shards -> {shard_dir}")
 
 
 def main() -> None:
