@@ -18,6 +18,7 @@ from pathlib import Path
 os.environ.setdefault("NCCL_P2P_DISABLE", "1")
 os.environ.setdefault("NCCL_IB_DISABLE", "1")
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
 WORK = Path("/kaggle/working/tinyasr_kn")
 WORK.mkdir(parents=True, exist_ok=True)
@@ -236,8 +237,8 @@ def main() -> None:
         "QAT_STEPS": "600",
         "OUT_TZF": str(out_tzf),
     }
-    run(["bash", str(train_dir / "finetune.sh"), "--max-duration", "600"], env=env)
-    run(["bash", str(train_dir / "qat_and_export.sh")], env=env)
+    run(["bash", str(train_dir / "finetune.sh"), "--max-duration", "240"], env=env)
+    run(["bash", str(train_dir / "qat_and_export.sh"), "--max-duration", "240"], env=env)
     print(f"DONE! Exported INT4 TinyASR model -> {out_tzf} ({out_tzf.stat().st_size / 1024 / 1024:.2f} MB)")
 
 
