@@ -103,76 +103,90 @@ def build_yodas3_cuts(out_cuts: Path, lang: str = "kn", shards: tuple[int, ...] 
         if len(cuts) >= max_clips:
             break
         url = f"https://huggingface.co/datasets/espnet/yodas3/resolve/main/data/{lang}/audio/{shard_id:04d}.tar"
-        meta_by_id: dict[str, dict] = {}
-        with urllib.request.urlopen(url, timeout=120) as resp:
-            with tarfile.open(fileobj=resp, mode="r|") as tf:
-                for member in tf:
-                    if len(cuts) >= max_clips:
-                        break
-                    if member.name.endswith(".json"):
-                        meta_by_id[Path(member.name).stem] = json.loads(tf.extractfile(member).read().decode("utf-8"))
-                    elif member.name.endswith((".webm", ".opus", ".m4a", ".mp3", ".wav")):
-                        stem = Path(member.name).stem
-                        meta = meta_by_id.pop(stem, None)
-                        if not meta:
-                            continue
-                        src_file = tmp_dir / Path(member.name).name
-                        src_file.write_bytes(tf.extractfile(member).read())
-                        segs = meta.get("transcript") or []
-                        prev_end = -1
-                        for seg_i, seg in enumerate(segs):
+        for attempt in range(1, 4):
+            if len(cuts) >= max_clips:
+                break
+            meta_by_id: dict[str, dict] = {}
+            try:
+                with urllib.request.urlopen(url, timeout=120) as resp:
+                    with tarfile.open(fileobj=resp, mode="r|") as tf:
+                        for member in tf:
                             if len(cuts) >= max_clips:
                                 break
-                            st_base = int(seg.get("start") or 0)
-                            txt = (seg.get("text") or "").replace(">>", " ").strip()
-                            words = seg.get("words") or []
-                            if words:
-                                st = max(0, st_base + int(words[0].get("t") or 0) - 100)
-                                end = st_base + int(words[-1].get("t") or 0) + 550
-                                if seg_i + 1 < len(segs):
-                                    nxt_st = int(segs[seg_i + 1].get("start") or end)
-                                    if nxt_st > st + 1500:
-                                        end = min(end, nxt_st + 150)
-                                dur_ms = end - st
-                            else:
-                                st = st_base
-                                dur_ms = int(seg.get("duration") or 0)
-                            import re
-                            if st < prev_end or dur_ms < 1800 or dur_ms > 12000 or len(txt) < 6 or re.match(r"^[\u0CBE-\u0CCD]", txt):
-                                continue
-                            if any(m in txt for m in ("ಬ್ರೇಕಿಂಗ್ ನ್ಯೂಸ್", "ನಮಸ್ಕಾರ ವೀಕ್ಷಕರೇ", "ಪ್ರಮುಖ ಸುದ್ದಿಗಳು", "ನೇರ ಪ್ರಸಾರ")):
-                                continue
-                            prev_end = st + dur_ms + 150
-                            import random
-                            cid = f"yodas3_{tag}_{stem[:12]}_{seg_i:02d}"
-                            wav_path = wav_dir / f"{cid}.wav"
-                            gain_db = random.uniform(-12.0, 5.0)
-                            if resample_8k:
-                                af = ["-af", f"volume={gain_db:.1f}dB,aresample=8000,aresample=16000,highpass=f=250,lowpass=f=3600"]
-                            else:
-                                af = ["-af", f"volume={gain_db:.1f}dB"]
-                            r = subprocess.run(
-                                [
-                                    "ffmpeg", "-y", "-loglevel", "error",
-                                    "-ss", f"{st/1000.0:.3f}", "-t", f"{dur_ms/1000.0:.3f}",
-                                    "-i", str(src_file), *af, "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le",
-                                    str(wav_path),
-                                ],
-                                capture_output=True,
-                            )
-                            if r.returncode != 0 or not wav_path.exists():
-                                continue
-                            rec = Recording.from_file(wav_path, recording_id=cid)
-                            cut = rec.to_cut()
-                            cut.id = cid
-                            cut.supervisions = [
-                                SupervisionSegment(
-                                    id=cid, recording_id=cid, start=0.0, duration=cut.duration,
-                                    channel=0, text=txt, language=lang,
-                                )
-                            ]
-                            cuts.append(cut)
-                        src_file.unlink(missing_ok=True)
+                            if member.name.endswith(".json"):
+                                meta_by_id[Path(member.name).stem] = json.loads(tf.extractfile(member).read().decode("utf-8"))
+                            elif member.name.endswith((".webm", ".opus", ".m4a", ".mp3", ".wav")):
+                                stem = Path(member.name).stem
+                                meta = meta_by_id.pop(stem, None)
+                                if not meta:
+                                    continue
+                                src_file = tmp_dir / Path(member.name).name
+                                fobj = tf.extractfile(member)
+                                if fobj is None:
+                                    continue
+                                src_file.write_bytes(fobj.read())
+                                segs = meta.get("transcript") or []
+                                prev_end = -1
+                                for seg_i, seg in enumerate(segs):
+                                    if len(cuts) >= max_clips:
+                                        break
+                                    st_base = int(seg.get("start") or 0)
+                                    txt = (seg.get("text") or "").replace(">>", " ").strip()
+                                    words = seg.get("words") or []
+                                    if words:
+                                        st = max(0, st_base + int(words[0].get("t") or 0) - 100)
+                                        end = st_base + int(words[-1].get("t") or 0) + 550
+                                        if seg_i + 1 < len(segs):
+                                            nxt_st = int(segs[seg_i + 1].get("start") or end)
+                                            if nxt_st > st + 1500:
+                                                end = min(end, nxt_st + 150)
+                                        dur_ms = end - st
+                                    else:
+                                        st = st_base
+                                        dur_ms = int(seg.get("duration") or 0)
+                                    import re
+                                    if st < prev_end or dur_ms < 1800 or dur_ms > 12000 or len(txt) < 6 or re.match(r"^[\u0CBE-\u0CCD]", txt):
+                                        continue
+                                    if any(m in txt for m in ("ಬ್ರೇಕಿಂಗ್ ನ್ಯೂಸ್", "ನಮಸ್ಕಾರ ವೀಕ್ಷಕರೇ", "ಪ್ರಮುಖ ಸುದ್ದಿಗಳು", "ನೇರ ಪ್ರಸಾರ")):
+                                        continue
+                                    prev_end = st + dur_ms + 150
+                                    import random
+                                    cid = f"yodas3_{tag}_{stem[:12]}_{seg_i:02d}"
+                                    wav_path = wav_dir / f"{cid}.wav"
+                                    if wav_path.exists():
+                                        continue
+                                    gain_db = random.uniform(-12.0, 5.0)
+                                    if resample_8k:
+                                        af = ["-af", f"volume={gain_db:.1f}dB,aresample=8000,aresample=16000,highpass=f=250,lowpass=f=3600"]
+                                    else:
+                                        af = ["-af", f"volume={gain_db:.1f}dB"]
+                                    r = subprocess.run(
+                                        [
+                                            "ffmpeg", "-y", "-loglevel", "error",
+                                            "-ss", f"{st/1000.0:.3f}", "-t", f"{dur_ms/1000.0:.3f}",
+                                            "-i", str(src_file), *af, "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le",
+                                            str(wav_path),
+                                        ],
+                                        capture_output=True,
+                                    )
+                                    if r.returncode != 0 or not wav_path.exists():
+                                        continue
+                                    rec = Recording.from_file(wav_path, recording_id=cid)
+                                    cut = rec.to_cut()
+                                    cut.id = cid
+                                    cut.supervisions = [
+                                        SupervisionSegment(
+                                            id=cid, recording_id=cid, start=0.0, duration=cut.duration,
+                                            channel=0, text=txt, language=lang,
+                                        )
+                                    ]
+                                    cuts.append(cut)
+                                src_file.unlink(missing_ok=True)
+                break
+            except (tarfile.TarError, OSError) as exc:
+                print(f"[warn] shard {shard_id:04d} attempt {attempt}/3 stream error: {exc}; keeping {len(cuts)} cuts", flush=True)
+                if attempt == 3:
+                    break
     shutil.rmtree(tmp_dir, ignore_errors=True)
     CutSet.from_cuts(cuts).to_file(out_cuts)
     print(f"Saved {len(cuts)} cuts -> {out_cuts}")
