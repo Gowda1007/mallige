@@ -1,5 +1,9 @@
 # Mallige · ಮಲ್ಲಿಗೆ
 
+[![Cross-OS CI](https://github.com/Gowda1007/mallige/actions/workflows/ci.yml/badge.svg)](https://github.com/Gowda1007/mallige/actions/workflows/ci.yml)
+[![Release](https://github.com/Gowda1007/mallige/actions/workflows/release.yml/badge.svg)](https://github.com/Gowda1007/mallige/actions/workflows/release.yml)
+[![License: GPL-3.0-or-later](https://img.shields.io/badge/License-GPL--3.0--or--later-teal.svg)](./LICENSE)
+
 **Speak freely in Kannada. Type anywhere.**
 
 Mallige is a free, open-source, offline Kannada voice dictation and typing bridge for **Windows, macOS, and Linux** built with Tauri 2 and Rust. Press a shortcut, speak naturally in your accent, and drop clean Unicode Kannada (or Legacy Nudi ASCII for DTP apps) straight into whatever window you are using.
@@ -40,7 +44,16 @@ Mallige is a free, open-source, offline Kannada voice dictation and typing bridg
 - `docs/` — Engineering architecture, pipeline design, and tradeoffs ([ARCHITECTURE_AND_PIPELINE.md](./docs/ARCHITECTURE_AND_PIPELINE.md)).
 - `ml/` — Training, alignment, and benchmark evaluation scripts.
 
-> **Note for local builds:** Large model weights and local data directories are gitignored; place your local ONNX bundle under `ml/kaggle_output/export/kannada-asr-int8/` before packaging installers with `npm run tauri build`.
+> **Note for local builds:** Large model weights and local data directories are gitignored; place `mallige_lexicon_v5.db` under `ml/data/`, `mallige-kn-v04.tzf.gz` under `ml/models/`, and ONNX bundles under `ml/kaggle_output/export/kannada-asr-int8/` before packaging installers with `npm run tauri build`.
+
+### Held-Out Kannada Benchmarks (Verified)
+
+| Model | Held-Out CER | Scope |
+|---|---|---|
+| `vasista22/whisper-kannada-small` | `54.25%` | `827` multi-accent clips |
+| `facebook/mms-1b-all` (`kan`) | `30.08%` | `827` multi-accent clips (`CC-BY-NC-4.0`, benchmark only) |
+| `TelegramMessenger/TinyASR` (`ta-te-kn-ml`) | `13.87%` | `863` held-out `GOLD` clips |
+| `IndicConformer-600M CTC` (`INT8`) | `11.86%` | `128`-clip held-out subset |
 
 ---
 

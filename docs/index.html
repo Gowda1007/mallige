@@ -159,6 +159,22 @@
       </div>
     </div>
 
+    <h2 class="section-title" id="benchmarks">Measured Held-Out Benchmarks (Kannada CER)</h2>
+    <div class="grid-3">
+      <div class="card">
+        <h3>IndicConformer-600M CTC <span class="tag">11.86% CER</span></h3>
+        <p style="margin:0;color:var(--muted);font-size:13px">INT8 ONNX offline engine (`n=128` held-out subset) with `mallige_lexicon_v5`.</p>
+      </div>
+      <div class="card">
+        <h3>TinyASR Base (`ta-te-kn-ml`) <span class="tag">13.87% CER</span></h3>
+        <p style="margin:0;color:var(--muted);font-size:13px">863 held-out GOLD clips (`7.54%` Formal, `11.61%` Karavali, `17.15%` Kanglish) — base for `mallige-kn-v04`.</p>
+      </div>
+      <div class="card">
+        <h3>Whisper / MMS Baselines <span class="tag">30.1%–54.3%</span></h3>
+        <p style="margin:0;color:var(--muted);font-size:13px">`mms-1b-all` (`30.08%`) &amp; `whisper-kannada-small` (`54.25%`) on 827 multi-accent clips.</p>
+      </div>
+    </div>
+
     <h2 class="section-title" id="relay">Phone QR Mic Relay &amp; Companion Endpoints</h2>
     <div class="endpoints">
       <div class="ep"><code>GET /api/health</code><p>Checks companion &amp; upstream ASR readiness with zero-cache telemetry.</p></div>
