@@ -148,6 +148,23 @@ def cmd_rescue(db_path: Path, fts_db: Path, batch_size: int) -> None:
 
     _, en_to_kn = load_kanglish_maps()
     asr = IndicConformerCTC()
+    # Cross-clip word frequency across all existing GOLD/raw transcripts in this DB
+    word_freq: dict[str, int] = {}
+    for (txt,) in conn.execute("SELECT raw_ref FROM clips WHERE raw_ref != ''").fetchall():
+        for tok in eval_normalize_kn(txt).split():
+            word_freq[tok] = word_freq.get(tok, 0) + 1
+
+    def gt_plausibility(txt: str) -> float:
+        toks = txt.split()
+        if not toks:
+            return 0.0
+        score = 0.0
+        for tok in toks:
+            in_fts = 1.0 if (fts_conn and fts_word_exists(fts_conn, tok)) else 0.0
+            freq_bonus = 0.5 if word_freq.get(tok, 0) >= 3 else 0.0
+            score += in_fts + freq_bonus
+        return score / len(toks)
+
     rescued = 0
     discovered_kanglish: dict[str, int] = {}
 
@@ -161,23 +178,26 @@ def cmd_rescue(db_path: Path, fts_db: Path, batch_size: int) -> None:
         cer_dual = char_error_rate(ctc_kn, tiny_kn) if (ctc_kn and tiny_kn) else 1.0
         cer_ctc_raw = char_error_rate(raw_kn, ctc_kn) if (raw_kn and ctc_kn) else 1.0
 
-        if cer_ctc_raw <= 0.08:
+        if cer_ctc_raw <= 0.10:
             conn.execute(
                 "UPDATE clips SET hyp_ctc_600m=?, status='GOLD', gold_ref=?, llm_provider='local_600m_ctc', llm_reason=?, updated_at=? WHERE clip_id=?",
                 (hyp_ctc, raw_kn, f"auto_600m_raw_cer_{cer_ctc_raw:.3f}", time.time(), clip_id),
             )
             rescued += 1
         elif cer_dual <= 0.14:
-            # Prefer whichever candidate has higher FTS5 lexicon hit ratio
-            if fts_conn:
-                t_hits = sum(1 for w in tiny_kn.split() if fts_word_exists(fts_conn, w))
-                c_hits = sum(1 for w in ctc_kn.split() if fts_word_exists(fts_conn, w))
-                chosen = tiny_kn if t_hits >= c_hits else ctc_kn
+            # Quantify whether original GT is actually higher quality than ASR via FTS5 + cross-clip frequency
+            raw_q = gt_plausibility(raw_kn)
+            tiny_q = gt_plausibility(tiny_kn)
+            ctc_q = gt_plausibility(ctc_kn)
+            if raw_q >= max(tiny_q, ctc_q) and char_error_rate(raw_kn, ctc_kn) <= 0.22:
+                chosen = raw_kn
+                prov = "local_gt_verified"
             else:
-                chosen = tiny_kn if len(tiny_kn) >= len(ctc_kn) else ctc_kn
+                chosen = tiny_kn if tiny_q >= ctc_q else ctc_kn
+                prov = "local_dual_asr"
             conn.execute(
-                "UPDATE clips SET hyp_ctc_600m=?, status='GOLD', gold_ref=?, llm_provider='local_dual_asr', llm_reason=?, updated_at=? WHERE clip_id=?",
-                (hyp_ctc, chosen, f"auto_dual_asr_cer_{cer_dual:.3f}", time.time(), clip_id),
+                "UPDATE clips SET hyp_ctc_600m=?, status='GOLD', gold_ref=?, llm_provider=?, llm_reason=?, updated_at=? WHERE clip_id=?",
+                (hyp_ctc, chosen, prov, f"auto_dual_cer_{cer_dual:.3f}_q_{raw_q:.2f}", time.time(), clip_id),
             )
             rescued += 1
         else:
