@@ -145,7 +145,7 @@ def build_yodas3_cuts(out_cuts: Path, lang: str = "kn", shards: tuple[int, ...] 
                                         st = st_base
                                         dur_ms = int(seg.get("duration") or 0)
                                     import re
-                                    if st < prev_end or dur_ms < 1800 or dur_ms > 12000 or len(txt) < 6 or re.match(r"^[\u0CBE-\u0CCD]", txt):
+                                    if st < prev_end or dur_ms < 1800 or dur_ms > 12000 or len(txt) < 6 or re.match(r"^[\u0CBE-\u0CCD]", txt) or not re.search(r"[\u0C80-\u0CFF]", txt):
                                         continue
                                     if any(m in txt for m in ("ಬ್ರೇಕಿಂಗ್ ನ್ಯೂಸ್", "ನಮಸ್ಕಾರ ವೀಕ್ಷಕರೇ", "ಪ್ರಮುಖ ಸುದ್ದಿಗಳು", "ನೇರ ಪ್ರಸಾರ")):
                                         continue
