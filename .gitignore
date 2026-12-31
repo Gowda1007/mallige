@@ -6,6 +6,7 @@
 /src-tauri/gen/
 /target/
 /ml/data/
+!/ml/data/benchmark_log.md
 /ml/kaggle_output/export/
 /ml/kaggle_output/export-v2/
 /ml/kaggle_output/checkpoints/
@@ -24,6 +25,7 @@ tsconfig.tsbuildinfo
 *handoff*.md
 .env
 .env.*
+!.env.example
 .claude/
 PROGRESS.md
 .idea/

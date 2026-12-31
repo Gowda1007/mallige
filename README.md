@@ -26,7 +26,7 @@ Mallige is a free, open-source, offline Kannada voice dictation and typing bridg
 | Component | What It Does |
 | :--- | :--- |
 | **Offline Kannada ASR** | Local INT8 ONNX speech recognition + `5-gram ARPA` language model — no account, no subscription, works offline. |
-| **Multi-Accent Focus** | Tuned across Karnataka's regional varieties (Kittur, Kalyana, Old Mysuru, Malnad, Karavali, Bengaluru/Kanglish). |
+| **Multi-Accent Focus** | Supports regional Kannada input across Karnataka (Kittur, Kalyana, Old Mysuru, Malnad, Karavali, Bengaluru/Kanglish). |
 | **Legacy Nudi & Baraha Codec** | Standalone Rust crate (`crates/kannada_codec/`) converting deterministically between Unicode Kannada and Nudi 01e/4.x/5.0/6.0 & Baraha. |
 | **Word / DTP Guard** | Detects active DTP/office windows (`app_context.rs`) and switches cleanly to safe paste injection. |
 | **Hand Typing Layouts** | Built-in Phonetic (Kanglish), KaGaPa, and InScript layouts (`typing_engine.rs`). |
@@ -53,7 +53,7 @@ Mallige is a free, open-source, offline Kannada voice dictation and typing bridg
 | `vasista22/whisper-kannada-small` | `54.25%` | `827` multi-accent clips |
 | `facebook/mms-1b-all` (`kan`) | `30.08%` | `827` multi-accent clips (`CC-BY-NC-4.0`, benchmark only) |
 | `TelegramMessenger/TinyASR` (`ta-te-kn-ml`) | `13.87%` | `863` held-out `GOLD` clips |
-| `IndicConformer-600M CTC` (`INT8`) | `11.86%` | `128`-clip held-out subset |
+| `IndicConformer-600M CTC` (`INT8`) | `11.86%` | `128`-clip held-out subset (not directly comparable to `827`-clip rows) |
 
 ---
 
