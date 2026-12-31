@@ -448,6 +448,8 @@ def cmd_verify_llm(conn: sqlite3.Connection, max_clips: int) -> None:
     # Restrict Kannada dialect auditing to Kannada-capable models only (per AGENTS.md).
     # Avoid Groq / OpenRouter generic free routers for Kannada text judgment.
     providers: list[tuple[str, Any]] = []
+    if os.getenv("GEMINI_API_KEY"):
+        providers.append(("gemini_flash_lite", lambda m: _call_gemini(os.environ["GEMINI_API_KEY"], "gemini-3.1-flash-lite", m)))
     if os.getenv("VAAYA_API_KEY"):
         providers.append(("vaaya_gemma", lambda m: _call_openai_compat("https://vaaya.ai/api/llm/v1/chat/completions", os.environ["VAAYA_API_KEY"], "google/gemma-4-26b-a4b-it:free", m)))
 

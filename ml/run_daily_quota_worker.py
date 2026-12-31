@@ -26,7 +26,7 @@ def append_worklog(before: int, after: int) -> None:
     entry = {
         "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "agent": "daily_quota_worker",
-        "model": "google/gemma-4-26b-a4b-it:free",
+        "model": "gemini-3.1-flash-lite + google/gemma-4-26b-a4b-it:free",
         "task": "verify_needs_llm",
         "files": ["ml/data/gold_bench_v2/pipeline_state.db"],
         "summary": f"GOLD clips: {before} -> {after} (+{after - before})",
