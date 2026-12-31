@@ -178,20 +178,19 @@ def main() -> None:
     data_dir = WORK / "data"
     data_dir.mkdir(parents=True, exist_ok=True)
 
-    # 4-Bucket Weighted Multi-Dialect + Cross-Lingual + 8kHz Robustness Mix (all public CC-BY-4.0)
-    # 1) 0.50: Kannada yodas3 (shards 1,2 -> regional/urban/everyday speech)
+    # 100% Kannada Weighted Multi-Dialect + Clean Replay + 8kHz Robustness Mix (no other languages yet)
+    # 1) 0.55: Kannada yodas3 (shards 1,2 -> regional/urban/everyday speech)
     kn_all = data_dir / "yodas3_kn_cuts.jsonl.gz"
-    build_yodas3_cuts(kn_all, lang="kn", shards=(1, 2), max_clips=1400, resample_8k=False)
+    build_yodas3_cuts(kn_all, lang="kn", shards=(1, 2), max_clips=1600, resample_8k=False)
 
-    # 2) 0.20: Clean formal Kannada replay from shard 0 (dev held-out from shard 0, train from rest)
+    # 2) 0.25: Clean formal Kannada replay from shard 0 (dev held-out from shard 0, train from rest)
     kn_clean = data_dir / "yodas3_kn_clean_cuts.jsonl.gz"
-    build_yodas3_cuts(kn_clean, lang="kn", shards=(0,), max_clips=500, resample_8k=False)
+    build_yodas3_cuts(kn_clean, lang="kn", shards=(0,), max_clips=600, resample_8k=False)
 
-    # 3) 0.15: 8kHz Bluetooth-HFP / noisy telephony Kannada (shard 3)
+    # 3) 0.20: 8kHz Bluetooth-HFP / noisy telephony Kannada (shard 3)
     kn_8k = data_dir / "yodas3_kn_8k_cuts.jsonl.gz"
-    build_yodas3_cuts(kn_8k, lang="kn", shards=(3,), max_clips=400, resample_8k=True)
+    build_yodas3_cuts(kn_8k, lang="kn", shards=(3,), max_clips=500, resample_8k=True)
 
-    # 4) 0.15: Bengaluru cross-lingual Dravidian accent replay (ta + te + ml, 0.05 each)
     mix_weights: dict[str, float] = {}
     from lhotse import CutSet
     cs_all = CutSet.from_file(kn_all)
@@ -202,14 +201,9 @@ def main() -> None:
     cs_clean.subset(last=max(1, len(cs_clean) - 100)).to_file(data_dir / "train_kn_clean_cuts.jsonl.gz")
     cs_all.to_file(train_kn)
 
-    mix_weights[str(train_kn.resolve())] = 0.50
-    mix_weights[str((data_dir / "train_kn_clean_cuts.jsonl.gz").resolve())] = 0.20
-    mix_weights[str(kn_8k.resolve())] = 0.15
-
-    for xlang in ("ta", "te", "ml"):
-        xcuts = data_dir / f"yodas3_{xlang}_cuts.jsonl.gz"
-        if build_yodas3_cuts(xcuts, lang=xlang, shards=(0,), max_clips=150, resample_8k=False) > 0:
-            mix_weights[str(xcuts.resolve())] = 0.05
+    mix_weights[str(train_kn.resolve())] = 0.55
+    mix_weights[str((data_dir / "train_kn_clean_cuts.jsonl.gz").resolve())] = 0.25
+    mix_weights[str(kn_8k.resolve())] = 0.20
 
     mix_json = data_dir / "mix.json"
     mix_json.write_text(json.dumps(mix_weights, indent=2) + "\n", encoding="utf-8")
