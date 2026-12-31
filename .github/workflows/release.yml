@@ -93,11 +93,9 @@ jobs:
     steps:
       - name: Build one-click download page
         shell: bash
-        env:
-          REPO: ${{ github.repository }}
         run: |
           mkdir -p _site
-          python3 -c "import os; r=os.environ['REPO']; open('_site/index.html','w').write(f'<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Mallige Kannada ASR — Download</title><style>body{{font-family:system-ui,sans-serif;max-width:720px;margin:48px auto;padding:0 20px;background:#0f172a;color:#e2e8f0}}h1{{color:#38bdf8}}.btn{{display:inline-block;margin:8px 8px 8px 0;padding:12px 20px;background:#0284c7;color:#fff;text-decoration:none;border-radius:8px;font-weight:600}}.card{{background:#1e293b;padding:20px;border-radius:12px;margin-top:20px}}</style></head><body><h1>Mallige Kannada ASR</h1><p>Offline, multi-dialect Kannada voice dictation desktop installers.</p><div class=\"card\"><a class=\"btn\" href=\"https://github.com/{r}/releases/latest\">One-Click Latest Installers (Windows / macOS / Linux)</a></div></body></html>')"
+          cp docs/index.html _site/index.html
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site

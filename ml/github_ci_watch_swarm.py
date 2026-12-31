@@ -93,6 +93,13 @@ def cmd_watch_ci(args: argparse.Namespace) -> None:
         runs = json.loads(res.stdout or "[]")
         if args.branch:
             runs = [r for r in runs if r.get("headBranch") == args.branch]
+        # Evaluate only the latest run per workflowName so an earlier retried run doesn't false-fail
+        latest_by_wf: dict[str, dict] = {}
+        for r in runs:
+            wf = str(r.get("workflowName") or "")
+            if wf not in latest_by_wf:
+                latest_by_wf[wf] = r
+        runs = list(latest_by_wf.values())
         pending = [r for r in runs if r.get("status") != "completed"]
         failed = [r for r in runs if r.get("status") == "completed" and r.get("conclusion") not in ("success", "skipped", "neutral")]
         print(f"[CI tick {tick}/{args.max_polls}] total={len(runs)} pending={len(pending)} failed={len(failed)}", flush=True)
